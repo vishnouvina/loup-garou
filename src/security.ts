@@ -51,6 +51,7 @@ export async function buildPlayer(name: string, photo: string | null, pin: strin
     pinHash: hash,
     pinFailures: 0,
     pinLockedUntil: null,
+    pinLastFailureAt: null,
     roleId: null,
     originalRoleId: null,
     alive: true,

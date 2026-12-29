@@ -91,6 +91,21 @@ test('la migration rétablit tous les champs joueur manquants', (t) => {
   assert.deepEqual(player.spyObservations, []);
   assert.equal(player.pinFailures, 0);
   assert.equal(player.pinLockedUntil, null);
+  assert.equal(player.pinLastFailureAt, null);
+});
+
+test('la migration horodate les anciens échecs PIN pour permettre leur décroissance', (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-storage-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const storage = new LocalStorage(dataDir);
+  const legacy = createInitialState('OLD') as unknown as Record<string, unknown>;
+  const createdAt = '2020-01-01T00:00:00.000Z';
+  legacy.players = [{ id: 'a'.repeat(32), name: 'Ancien', pinFailures: 4, createdAt }];
+  writeFileSync(storage.stateFile, JSON.stringify(legacy), { mode: 0o600 });
+  const player = storage.loadState().players[0];
+  assert.ok(player);
+  assert.equal(player.pinFailures, 4);
+  assert.equal(player.pinLastFailureAt, createdAt);
 });
 
 test('les MP3 absents de la chronique sont purgés', (t) => {

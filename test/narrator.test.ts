@@ -79,6 +79,47 @@ test('Mistral LLM choisit une ambiance fixe et Mistral TTS produit un MP3 avec l
   assert.equal(storage.readAudio(narrative.audioFile).toString(), 'fake-mp3-audio');
 });
 
+test('le parseur accepte les réponses numériques ponctuées ou entre guillemets', async (t) => {
+  for (const response of ['2.', '2\n', '« 2 »']) {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-narrator-'));
+    t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+    const storage = new LocalStorage(dataDir);
+    const narrative = item();
+    const fetchMock: typeof fetch = async (input) => {
+      if (String(input).endsWith('/chat/completions')) {
+        return Response.json({ choices: [{ message: { content: response } }] });
+      }
+      return Response.json({ audio_data: Buffer.from('audio').toString('base64') });
+    };
+    const narrator = new MistralNarrator(() => config('fake-test-key'), storage, () => undefined, fetchMock);
+    narrator.process(narrative, { kind: 'night', facts: { night: 1 } });
+    await waitFor(() => narrative.audioStatus === 'ready');
+    assert.equal(narrative.text, 'Le vent se lève doucement sur le village. La nuit tombe sur le village.');
+  }
+});
+
+test('deux choix identiques ne répètent pas la même ambiance consécutive', async (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-narrator-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const storage = new LocalStorage(dataDir);
+  const first = item();
+  const second = { ...item(), id: 'b'.repeat(32), text: 'Le jour se lève.' };
+  const fetchMock: typeof fetch = async (input) => {
+    if (String(input).endsWith('/chat/completions')) {
+      return Response.json({ choices: [{ message: { content: '2' } }] });
+    }
+    return Response.json({ audio_data: Buffer.from('audio').toString('base64') });
+  };
+  const narrator = new MistralNarrator(() => config('fake-test-key'), storage, () => undefined, fetchMock);
+  narrator.process(first, { kind: 'night', facts: { night: 1 } });
+  await waitFor(() => first.audioStatus === 'ready');
+  narrator.process(second, { kind: 'night', facts: { day: 1 } });
+  await waitFor(() => second.audioStatus === 'ready');
+  assert.match(first.text, /^Le vent se lève doucement/);
+  assert.match(second.text, /^La forêt écoute les pas/);
+  assert.equal(second.text.endsWith(' Le jour se lève.'), true);
+});
+
 test('une réponse libre du LLM ne peut pas modifier les faits publics', async (t) => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-narrator-'));
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));
@@ -94,6 +135,7 @@ test('une réponse libre du LLM ne peut pas modifier les faits publics', async (
   narrator.process(narrative, { kind: 'night', facts: { night: 1 } });
   await waitFor(() => narrative.audioStatus === 'ready');
   assert.equal(narrative.text, 'La nuit tombe sur le village.');
+  assert.match(narrator.status.lastError ?? '', /ambiance invalide/);
 });
 
 test('une panne LLM conserve le texte de secours et ne bloque pas le TTS', async (t) => {

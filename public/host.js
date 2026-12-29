@@ -1,4 +1,5 @@
 'use strict';
+// @ts-check
 
 const PHASE_LABEL = { lobby: 'Salon', mayor: 'Élection du maire', night: 'Nuit', day: 'Jour', vote: 'Vote', reveal: 'Révélation', hunter: 'Le Chasseur', waiting: 'Résolution en cours', game_over: 'Fin de partie' };
 const MODEL_PATTERN = /^[a-zA-Z0-9._-]{1,80}$/;
@@ -13,6 +14,7 @@ let clientsSignature = '';
 const dirtyFields = new Set();
 let pendingRequests = 0;
 
+/** @returns {any} */
 function el(id) {
   return document.getElementById(id);
 }
@@ -33,6 +35,11 @@ function syncBusyFlag() {
   if (main) main.setAttribute('aria-busy', pendingRequests ? 'true' : 'false');
 }
 
+/**
+ * @param {string} path
+ * @param {{ method?: string, body?: unknown }} [options]
+ * @returns {Promise<any>}
+ */
 async function hostApi(path, { method = 'GET', body } = {}) {
   pendingRequests += 1;
   syncBusyFlag();
@@ -48,7 +55,7 @@ async function hostApi(path, { method = 'GET', body } = {}) {
     let data = null;
     try { data = await resp.json(); } catch {  }
     if (!resp.ok) {
-      const err = new Error((data && data.error) || `Erreur ${resp.status}`);
+      const err = /** @type {Error & { status?: number }} */ (new Error((data && data.error) || `Erreur ${resp.status}`));
       err.status = resp.status;
       throw err;
     }

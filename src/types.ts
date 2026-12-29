@@ -51,6 +51,7 @@ export interface Player {
   pinHash: string;
   pinFailures: number;
   pinLockedUntil: string | null;
+  pinLastFailureAt: string | null;
   roleId: RoleId | null;
   originalRoleId: RoleId | null;
   alive: boolean;

@@ -16,10 +16,17 @@ interface SpeechResponse {
   audio_data?: string;
 }
 
+interface RewriteResult {
+  text: string;
+  atmosphereIndex: number | null;
+  warning: string | null;
+}
+
 export class MistralNarrator implements Narrator {
   lastError: string | null = null;
   private queue: Promise<void> = Promise.resolve();
   private revision = 0;
+  private lastAtmosphereIndex: number | null = null;
   private pending: Array<{ item: NarrativeItem; context: NarratorContext; revision: number }> = [];
 
   constructor(
@@ -79,10 +86,13 @@ export class MistralNarrator implements Narrator {
         this.onUpdate();
         return;
       }
-      if (rewritten && rewritten !== item.text) {
-        item.text = rewritten;
+      llmWarning = rewritten.warning;
+      if (rewritten.atmosphereIndex !== null) this.lastAtmosphereIndex = rewritten.atmosphereIndex;
+      if (rewritten.text !== item.text) {
+        item.text = rewritten.text;
         this.onUpdate();
       }
+      if (llmWarning) this.lastError = llmWarning;
     } catch {
       if (revision !== this.revision) {
         item.audioStatus = 'stale';
@@ -115,7 +125,7 @@ export class MistralNarrator implements Narrator {
     this.onUpdate();
   }
 
-  private async rewrite(fallback: string, context: NarratorContext, config: AppConfig): Promise<string> {
+  private async rewrite(fallback: string, context: NarratorContext, config: AppConfig): Promise<RewriteResult> {
     const response = await this.fetchImpl('https://api.mistral.ai/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -150,9 +160,23 @@ export class MistralNarrator implements Narrator {
     const text = typeof content === 'string'
       ? content
       : content?.map((part) => part.text ?? '').join('') ?? '';
-    const choice = Number(text.trim());
-    if (!Number.isInteger(choice) || choice < 1 || choice > ATMOSPHERES.length) return fallback;
-    return `${ATMOSPHERES[choice - 1]} ${fallback}`;
+    const match = /^\s*[\"'«»“”"]?\s*([1-4])\b/.exec(text);
+    if (!match) {
+      return {
+        text: fallback,
+        atmosphereIndex: null,
+        warning: 'Mistral LLM a renvoyé une ambiance invalide ; le texte local est conservé.',
+      };
+    }
+    const requestedIndex = Number(match[1]) - 1;
+    const atmosphereIndex = requestedIndex === this.lastAtmosphereIndex
+      ? (requestedIndex + 1) % ATMOSPHERES.length
+      : requestedIndex;
+    return {
+      text: `${ATMOSPHERES[atmosphereIndex]} ${fallback}`,
+      atmosphereIndex,
+      warning: null,
+    };
   }
 
   private async synthesize(text: string, config: AppConfig): Promise<Buffer> {

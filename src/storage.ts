@@ -50,6 +50,11 @@ function migrateState(state: GameState): GameState {
     player.spyObservations ??= [];
     player.privateNotes ??= [];
     player.createdAt ??= new Date().toISOString();
+    if (player.pinFailures > 0 && !player.pinLastFailureAt) {
+      player.pinLastFailureAt = player.pinLockedUntil ?? player.createdAt;
+    } else {
+      player.pinLastFailureAt ??= null;
+    }
   }
   for (const client of state.clients) {
     client.playerId ??= null;

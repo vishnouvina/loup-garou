@@ -34,6 +34,34 @@ interface PendingNarrative {
 
 const NIGHT_STEPS: NightStep[] = ['thief', 'cupid', 'loups', 'voyante', 'sorciere'];
 const NIGHT_ACTION_TYPES: NightAction['type'][] = ['thief', 'cupid', 'wolf', 'spy', 'seer', 'witch'];
+const PIN_FAILURE_DECAY_MS = 30_000;
+const PIN_LOCK_MAX_MS = 60_000;
+
+function decayPinFailures(player: Player, now: number, expiredLock: number | null): void {
+  if (player.pinFailures <= 0) {
+    player.pinFailures = 0;
+    player.pinLastFailureAt = null;
+    return;
+  }
+  const reference = player.pinLastFailureAt ?? (expiredLock === null ? null : new Date(expiredLock).toISOString());
+  const lastFailure = reference ? Date.parse(reference) : Number.NaN;
+  if (!Number.isFinite(lastFailure)) {
+    player.pinFailures = 0;
+    player.pinLastFailureAt = null;
+    return;
+  }
+  const elapsed = Math.max(0, now - lastFailure);
+  const decay = Math.floor(elapsed / PIN_FAILURE_DECAY_MS);
+  if (decay === 0) {
+    player.pinLastFailureAt = reference ?? null;
+    return;
+  }
+  player.pinFailures = Math.max(0, player.pinFailures - decay);
+  player.pinLastFailureAt = player.pinFailures === 0
+    ? null
+    : new Date(now - (elapsed % PIN_FAILURE_DECAY_MS)).toISOString();
+}
+
 const STEP_TEXT: Record<NightStep, string> = {
   thief: 'Le Voleur découvre les cartes laissées sur la table.',
   cupid: 'Cupidon ajuste son arc dans le silence.',
@@ -173,18 +201,23 @@ export class GameEngine {
       throw new GameError('Ce profil est déjà associé à un autre écran connecté.', 409);
     }
     const now = Date.now();
+    let expiredLock: number | null = null;
     if (player.pinLockedUntil) {
       const lockedUntil = Date.parse(player.pinLockedUntil);
       if (Number.isFinite(lockedUntil) && lockedUntil > now) {
         throw new GameError(`Trop de tentatives. Réessayez dans ${Math.ceil((lockedUntil - now) / 1000)} s.`, 429);
       }
+      expiredLock = Number.isFinite(lockedUntil) ? lockedUntil : null;
       player.pinLockedUntil = null;
     }
     if (!await verifyPin(pin, player.pinSalt, player.pinHash)) {
+      const failedAt = Date.now();
+      decayPinFailures(player, failedAt, expiredLock);
       player.pinFailures += 1;
+      player.pinLastFailureAt = new Date(failedAt).toISOString();
       if (player.pinFailures >= 5) {
-        const duration = Math.min(300_000, 15_000 * 2 ** (player.pinFailures - 5));
-        player.pinLockedUntil = new Date(Date.now() + duration).toISOString();
+        const duration = Math.min(PIN_LOCK_MAX_MS, 15_000 * 2 ** (player.pinFailures - 5));
+        player.pinLockedUntil = new Date(failedAt + duration).toISOString();
         this.commit();
         throw new GameError(`Trop de tentatives. Réessayez dans ${Math.ceil(duration / 1000)} s.`, 429);
       }
@@ -193,6 +226,7 @@ export class GameEngine {
     }
     player.pinFailures = 0;
     player.pinLockedUntil = null;
+    player.pinLastFailureAt = null;
     for (const previous of previousScreens) previous.playerId = null;
     client.playerId = playerId;
     this.commit();
@@ -213,6 +247,7 @@ export class GameEngine {
     player.pinHash = hash;
     player.pinFailures = 0;
     player.pinLockedUntil = null;
+    player.pinLastFailureAt = null;
     this.commit();
   }
 

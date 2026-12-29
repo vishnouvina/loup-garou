@@ -26,6 +26,17 @@ interface FrontendHarness {
   setActiveElement(element: unknown): void;
   setMainElements(elements: unknown[]): void;
   createElement(tagName: string): FakeElement;
+  createStepper(value: number, min: number, max: number, onChange: (value: number) => unknown, label: string, key: string): FakeElement;
+  click(element: FakeElement): unknown;
+  stepperValue(key: string, fallback: number): number;
+  render(): void;
+  mainChildCount(): number;
+  applyState(state: unknown): void;
+  setFormValue(key: string, value: string): void;
+  formValue(key: string): unknown;
+  twoStepButton(label: string, onConfirm: () => unknown, opts?: { key?: string }): FakeElement;
+  setStorage(key: string, value: string): void;
+  storageKeys(): string[];
   resetSession(): void;
   sessionGeneration(): number;
   setSession(room: string, sessionToken: string): void;
@@ -57,6 +68,7 @@ interface FakeElement {
   nodeType: number;
   tagName: string;
   dataset: Record<string, string>;
+  attributes: Record<string, string>;
   children: FakeElement[];
   disabled: boolean;
   isConnected: boolean;
@@ -77,10 +89,8 @@ interface FakeElement {
   remove(): void;
 }
 
-function createHarness(): FrontendHarness {
+function createHarness(realRender = true): FrontendHarness {
   const source = readFileSync(path.resolve(process.cwd(), 'public/app.js'), 'utf8');
-  const initOffset = source.lastIndexOf('\ninit();');
-  assert.ok(initOffset >= 0);
   const instrumentation = `
 globalThis.__frontend = {
   playerActionKey,
@@ -105,6 +115,28 @@ globalThis.__frontend = {
   setActiveElement(value) { document.activeElement = value; },
   setMainElements(value) { document.getElementById('main').replaceChildren(...value); },
   createElement(tagName) { return document.createElement(tagName); },
+  createStepper(value, min, max, onChange, label, key) { return stepper(value, min, max, onChange, label, key); },
+  click(element) {
+    let result;
+    for (const listener of element.listeners.get('click') || []) result = listener({ target: element });
+    return result;
+  },
+  stepperValue(key, fallback) { return displayedStepperValue(key, fallback); },
+  render: () => render(),
+  mainChildCount() { return document.getElementById('main').children.length; },
+  applyState: (value) => applyState(value),
+  setFormValue(key, value) { ui.form[key] = value; },
+  formValue(key) { return ui.form[key]; },
+  twoStepButton: (label, onConfirm, opts) => twoStepButton(label, onConfirm, opts),
+  setStorage(key, value) { localStorage.setItem(key, value); },
+  storageKeys() {
+    const keys = [];
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (key) keys.push(key);
+    }
+    return keys;
+  },
   resetSession,
   sessionGeneration() { return sessionGeneration; },
   setSession(room, sessionToken) { roomCode = room; token = sessionToken; },
@@ -127,6 +159,7 @@ globalThis.__frontend = {
       nodeType: 1,
       tagName: tagName.toUpperCase(),
       dataset: {},
+      attributes: {},
       children: [],
       disabled: false,
       isConnected: true,
@@ -152,14 +185,16 @@ globalThis.__frontend = {
         this.listeners.set(type, (this.listeners.get(type) ?? []).filter((candidate) => candidate !== listener));
       },
       setAttribute(name, value) {
+        this.attributes[name] = value;
+        if (name === 'aria-label') this.dataset.ariaLabel = value;
         if (name.startsWith('data-')) {
           const key = name.slice(5).replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase());
           this.dataset[key] = value;
         }
       },
       getAttribute(name) {
-        if (name === 'aria-label') return this.dataset.ariaLabel ?? null;
-        return null;
+        if (name === 'aria-label') return this.attributes[name] ?? this.dataset.ariaLabel ?? null;
+        return this.attributes[name] ?? null;
       },
       querySelectorAll(selector) {
         const all = (node: FakeElement): FakeElement[] => [node, ...node.children.flatMap(all)];
@@ -229,6 +264,8 @@ globalThis.__frontend = {
     console,
     document,
     localStorage: {
+      get length() { return localStorage.size; },
+      key: (index: number) => [...localStorage.keys()][index] ?? null,
       getItem: (key: string) => localStorage.get(key) ?? null,
       setItem: (key: string, value: string) => localStorage.set(key, value),
       removeItem: (key: string) => localStorage.delete(key),
@@ -246,14 +283,14 @@ globalThis.__frontend = {
     navigator: {},
     window: { addEventListener: () => undefined },
   });
-  runInContext(`${source.slice(0, initOffset)}${instrumentation}`, context, { filename: 'public/app.js' });
+  runInContext(`${source}${instrumentation}`, context, { filename: 'public/app.js' });
   const harness = (context as unknown as { __frontend: FrontendHarness }).__frontend;
-  harness.setRender(() => {});
+  if (!realRender) harness.setRender(() => {});
   return harness;
 }
 
 test('les clés de joueur sont scopées par profil en mode passe-téléphone', () => {
-  const harness = createHarness();
+  const harness = createHarness(false);
   harness.setIndividualScreen();
   assert.equal(harness.playerActionKey('vote'), 'vote');
   harness.setSharedProfile('player-a');
@@ -263,7 +300,7 @@ test('les clés de joueur sont scopées par profil en mode passe-téléphone', (
 });
 
 test('deux profils partagent un écran sans bloquer ni perdre leurs actions nocturnes', async () => {
-  const harness = createHarness();
+  const harness = createHarness(false);
   const requests: Array<{ playerId: string; pending: Deferred<null> }> = [];
   harness.setApi((_route, options) => {
     const body = options?.body as { playerId?: string };
@@ -287,7 +324,7 @@ test('deux profils partagent un écran sans bloquer ni perdre leurs actions noct
 });
 
 test('le double-clic reste bloqué et busy change la signature de rendu', async () => {
-  const harness = createHarness();
+  const harness = createHarness(false);
   harness.setIndividualScreen();
   const pending = deferred<string>();
   let calls = 0;
@@ -310,7 +347,7 @@ test('le double-clic reste bloqué et busy change la signature de rendu', async 
 });
 
 test('le focus utilise une clé stable au lieu du premier bouton homonyme', () => {
-  const harness = createHarness();
+  const harness = createHarness(false);
   const first = harness.createElement('button');
   const second = harness.createElement('button');
   first.dataset.focusKey = 'profile.first.reset-pin';
@@ -329,7 +366,7 @@ test('le focus utilise une clé stable au lieu du premier bouton homonyme', () =
 });
 
 test('les réglages séquentiels conservent l’ordre des requêtes', async () => {
-  const harness = createHarness();
+  const harness = createHarness(false);
   const first = deferred<null>();
   const calls: string[] = [];
   const firstRequest = harness.runSequential('setting.sharedScreenMode', () => {
@@ -349,7 +386,7 @@ test('les réglages séquentiels conservent l’ordre des requêtes', async () =
 });
 
 test('une réponse d’une ancienne session est ignorée et les files sont purgées', async () => {
-  const harness = createHarness();
+  const harness = createHarness(false);
   const pending = deferred<{ public: { marker: string }; you: { marker: string } }>();
   harness.setSession('ROOM', 'old-token');
   const generation = harness.sessionGeneration();
@@ -365,14 +402,14 @@ test('une réponse d’une ancienne session est ignorée et les files sont purg�
 });
 
 test('le défilement de la chronique ne change pas la signature des autres cartes', () => {
-  const harness = createHarness();
+  const harness = createHarness(false);
   const before = harness.narrativeSignature();
   harness.scrollNarrative(240, false);
   assert.equal(harness.narrativeSignature(), before);
 });
 
 test('une ancienne action ne débloque pas la nouvelle session', async () => {
-  const harness = createHarness();
+  const harness = createHarness(false);
   const oldPending = deferred<string>();
   const newPending = deferred<string>();
   harness.setSession('OLD', 'old-token');
@@ -389,7 +426,7 @@ test('une ancienne action ne débloque pas la nouvelle session', async () => {
 });
 
 test('un ancien WebSocket ne change pas la connexion du nouveau', () => {
-  const harness = createHarness();
+  const harness = createHarness(false);
   harness.setSession('ROOM', 'token');
   harness.connectWs();
   const oldOpen = harness.webSocketHandler(0, 'onopen');
@@ -405,11 +442,95 @@ test('un ancien WebSocket ne change pas la connexion du nouveau', () => {
 });
 
 test('rouvrir la modale n’empile pas les écouteurs clavier', () => {
-  const harness = createHarness();
+  const harness = createHarness(false);
   harness.showPinModal('1234', 'Alice');
   assert.equal(harness.keydownListeners(), 1);
   harness.showPinModal('5678', 'Bob');
   assert.equal(harness.keydownListeners(), 1);
   harness.closeModal();
   assert.equal(harness.keydownListeners(), 0);
+});
+
+test('le harness peut exécuter le vrai rendu de la page de connexion', () => {
+  const harness = createHarness(true);
+  harness.render();
+  assert.equal(harness.mainChildCount(), 1);
+});
+
+test('trois clics rapides sur un stepper envoient trois valeurs croissantes sans écraser le pending', async () => {
+  const harness = createHarness(false);
+  const sent: number[] = [];
+  const control = harness.createStepper(6, 6, 18, (value) => {
+    sent.push(value);
+    return null;
+  }, 'Joueurs', 'expectedPlayers');
+  const plus = control.children[2];
+  assert.ok(plus);
+  const clicks = [harness.click(plus), harness.click(plus), harness.click(plus)];
+  assert.equal(harness.stepperValue('expectedPlayers', 6), 9);
+  harness.applyState({
+    public: {
+      phase: 'lobby', day: 0, night: null, revision: 1, expectedPlayers: 7, clients: [],
+      settings: { sharedScreenMode: false },
+    },
+    you: { isMaster: false },
+  });
+  assert.equal(harness.stepperValue('expectedPlayers', 7), 9);
+  await Promise.all(clicks);
+  assert.deepEqual(sent, [7, 8, 9]);
+  assert.equal(harness.stepperValue('expectedPlayers', 7), 9);
+  harness.applyState({
+    public: {
+      phase: 'lobby', day: 0, night: null, revision: 2, expectedPlayers: 9, clients: [],
+      settings: { sharedScreenMode: false },
+    },
+    you: { isMaster: false },
+  });
+  assert.equal(harness.stepperValue('expectedPlayers', 7), 7);
+});
+
+test('un clic après la réponse HTTP conserve la valeur optimiste en attendant le serveur', async () => {
+  const harness = createHarness(false);
+  const sent: number[] = [];
+  const control = harness.createStepper(6, 6, 18, (value) => {
+    sent.push(value);
+    return null;
+  }, 'Joueurs', 'expectedPlayers');
+  const plus = control.children[2];
+  assert.ok(plus);
+  await harness.click(plus);
+  assert.equal(harness.stepperValue('expectedPlayers', 6), 7);
+  await harness.click(plus);
+  assert.deepEqual(sent, [7, 8]);
+  assert.equal(harness.stepperValue('expectedPlayers', 6), 8);
+});
+
+test('la sélection de transfert est validée dans applyState', () => {
+  const harness = createHarness(false);
+  harness.setFormValue('transferTo', 'écran-supprimé');
+  harness.applyState({
+    public: {
+      phase: 'lobby', day: 0, night: null, clients: [],
+      settings: { sharedScreenMode: false },
+    },
+    you: { isMaster: true },
+  });
+  assert.equal(harness.formValue('transferTo'), '');
+});
+
+test('la réinitialisation purge tous les tokens de salon sans supprimer les noms', () => {
+  const harness = createHarness(false);
+  harness.setStorage('lg.token.OLD', 'old-token');
+  harness.setStorage('lg.token.CURRENT', 'current-token');
+  harness.setStorage('lg.name.OLD', 'Ancien écran');
+  harness.setSession('CURRENT', 'current-token');
+  harness.resetSession();
+  assert.deepEqual([...harness.storageKeys()].filter((key) => key.startsWith('lg.token.')), []);
+  assert.deepEqual([...harness.storageKeys()], ['lg.name.OLD']);
+});
+
+test('le bouton de confirmation ne porte pas de région live interactive', () => {
+  const harness = createHarness(false);
+  const button = harness.twoStepButton('Supprimer', () => null, { key: 'delete-profile' });
+  assert.equal(button.getAttribute('aria-live'), null);
 });

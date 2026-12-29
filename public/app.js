@@ -1,4 +1,5 @@
 'use strict';
+// @ts-check
 
 function appendChildren(node, children) {
   for (const child of children.flat(Infinity)) {
@@ -66,14 +67,14 @@ function showPinModal(pin, name) {
   if (activeModalClose) activeModalClose();
   const root = document.getElementById('modal-root');
   root.replaceChildren();
-  const previouslyFocused = document.activeElement;
+  const previouslyFocused = /** @type {any} */ (document.activeElement);
   const close = () => {
     root.replaceChildren();
     document.removeEventListener('keydown', onKeydown, true);
     if (activeModalClose === close) activeModalClose = null;
     if (previouslyFocused && previouslyFocused.isConnected && previouslyFocused.focus) previouslyFocused.focus();
   };
-  const focusables = () => [...root.querySelectorAll('button')].filter((node) => !node.disabled);
+  const focusables = () => /** @type {any[]} */ ([...root.querySelectorAll('button')].filter((node) => !node.disabled));
   const onKeydown = (event) => {
     if (event.key === 'Escape') { event.preventDefault(); close(); return; }
     if (event.key !== 'Tab') return;
@@ -168,6 +169,8 @@ let activeModalClose = null;
 let sessionGeneration = 0;
 const slotSignatures = new Map();
 const actionQueues = new Map();
+const stepperPending = new Map();
+let stepperRevision = 0;
 
 const ui = {
   form: {},
@@ -187,8 +190,13 @@ const ui = {
 
 const audioState = { unlocked: false, played: new Set(), chain: Promise.resolve(), context: null, currentStop: null };
 
+/**
+ * @param {string} path
+ * @param {{ method?: string, body?: unknown }} [options]
+ * @returns {Promise<any>}
+ */
 async function api(path, { method = 'GET', body } = {}) {
-  const headers = {};
+  const headers = /** @type {Record<string, string>} */ ({});
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const resp = await fetch(path, {
@@ -200,7 +208,7 @@ async function api(path, { method = 'GET', body } = {}) {
   let data = null;
   try { data = await resp.json(); } catch {  }
   if (!resp.ok) {
-    const err = new Error((data && data.error) || `Erreur ${resp.status}`);
+    const err = /** @type {Error & { status?: number }} */ (new Error((data && data.error) || `Erreur ${resp.status}`));
     err.status = resp.status;
     throw err;
   }
@@ -253,6 +261,45 @@ function runSequential(key, fn) {
   return next;
 }
 
+function displayedStepperValue(key, value) {
+  return stepperPending.get(key)?.value ?? value;
+}
+
+function stepperServerValue(pub, key) {
+  if (key === 'expectedPlayers') return pub.expectedPlayers;
+  if (key.startsWith('role.')) return pub.roleCounts[key.slice(5)];
+  return undefined;
+}
+
+function changeStepper(key, value, min, max, delta, onChange) {
+  const current = displayedStepperValue(key, value);
+  const next = Math.min(max, Math.max(min, current + delta));
+  if (next === current) return Promise.resolve(null);
+  const version = ++stepperRevision;
+  const stateRevision = S && typeof S.public.revision === 'number' ? S.public.revision : 0;
+  stepperPending.set(key, { value: next, version, stateRevision, settled: false });
+  render();
+  const request = runSequential(key, async () => {
+    await onChange(next);
+    return true;
+  });
+  const settled = (outcome) => {
+    const pending = stepperPending.get(key);
+    if (!pending || pending.version !== version) return;
+    if (!outcome) {
+      stepperPending.delete(key);
+      render();
+      if (S && S.public.phase === 'lobby') refreshState();
+      return;
+    }
+    pending.settled = true;
+    scheduleRender();
+    if (S && S.public.phase === 'lobby') refreshState();
+  };
+  request.then(settled, settled);
+  return request;
+}
+
 async function run(fn, { refresh = true } = {}) {
   const generation = sessionGeneration;
   try {
@@ -262,9 +309,10 @@ async function run(fn, { refresh = true } = {}) {
     if (refresh && (!ws || ws.readyState !== WebSocket.OPEN)) refreshState();
     return result;
   } catch (err) {
+    const error = /** @type {Error & { status?: number }} */ (err);
     if (generation !== sessionGeneration) return null;
-    if (err.status === 401) { handleSessionExpired(); return null; }
-    toast(err.message || 'Action impossible.');
+    if (error.status === 401) { handleSessionExpired(); return null; }
+    toast(error.message || 'Action impossible.');
     return null;
   }
 }
@@ -344,9 +392,18 @@ async function refreshState() {
   }
 }
 
+function purgeRoomTokens() {
+  const keys = [];
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (key && key.startsWith('lg.token.')) keys.push(key);
+  }
+  for (const key of keys) localStorage.removeItem(key);
+}
+
 function resetSession() {
   sessionGeneration += 1;
-  if (roomCode) localStorage.removeItem(`lg.token.${roomCode}`);
+  purgeRoomTokens();
   if (activeModalClose) activeModalClose();
   token = null;
   clientId = null;
@@ -368,6 +425,7 @@ function resetSession() {
   ui.confirm = {};
   ui.claimFor = null;
   actionQueues.clear();
+  stepperPending.clear();
   syncBusyFlag();
 }
 
@@ -418,6 +476,21 @@ function applyState(state) {
   S = state;
   if (!S.you.isMaster && audioState.unlocked) stopAudio();
   const pub = S.public;
+  if (S.you.isMaster && ui.form.transferTo) {
+    const target = pub.clients.find((client) => client.id === ui.form.transferTo);
+    if (!target || target.isMaster || (pub.phase !== 'lobby' && !target.connected)) ui.form.transferTo = '';
+  }
+  if (pub.phase !== 'lobby') {
+    stepperPending.clear();
+  } else {
+    for (const [key, pending] of stepperPending) {
+      if (!pending.settled) continue;
+      const serverValue = stepperServerValue(pub, key);
+      if (serverValue === pending.value || (serverValue !== undefined && pub.revision > pending.stateRevision)) {
+        stepperPending.delete(key);
+      }
+    }
+  }
   if (pub.settings.sharedScreenMode && S.you.isMaster) {
     const ids = (S.you.sharedPlayers || []).map((v) => v.playerId);
     if (!activeProfileId || !ids.includes(activeProfileId)) {
@@ -455,7 +528,7 @@ function actorParams() {
 
 function unlockDeviceAudio() {
   try {
-    const Context = window.AudioContext || window.webkitAudioContext;
+    const Context = /** @type {any} */ (window).AudioContext || /** @type {any} */ (window).webkitAudioContext;
     if (Context) {
       if (!audioState.context) audioState.context = new Context();
       audioState.context.resume().catch(() => undefined);
@@ -597,11 +670,13 @@ function field(label, model, attrs = {}) {
   return h('label', { class: 'field' }, h('span', {}, label), input);
 }
 
-function stepper(value, min, max, onChange, label) {
+function stepper(value, min, max, onChange, label, key = label) {
+  const displayed = displayedStepperValue(key, value);
+  const change = (delta) => changeStepper(key, displayed, min, max, delta, onChange);
   return h('div', { class: 'stepper', role: 'group', 'aria-label': label },
-    h('button', { class: 'btn btn-step', type: 'button', 'aria-label': 'Diminuer', dataset: { focusKey: `${label}:minus` }, disabled: value <= min, onclick: () => onChange(value - 1) }, '−'),
-    h('span', { class: 'stepper-value' }, String(value)),
-    h('button', { class: 'btn btn-step', type: 'button', 'aria-label': 'Augmenter', dataset: { focusKey: `${label}:plus` }, disabled: value >= max, onclick: () => onChange(value + 1) }, '+'));
+    h('button', { class: 'btn btn-step', type: 'button', 'aria-label': 'Diminuer', dataset: { focusKey: `${label}:minus` }, disabled: displayed <= min, onclick: () => change(-1) }, '−'),
+    h('span', { class: 'stepper-value' }, String(displayed)),
+    h('button', { class: 'btn btn-step', type: 'button', 'aria-label': 'Augmenter', dataset: { focusKey: `${label}:plus` }, disabled: displayed >= max, onclick: () => change(1) }, '+'));
 }
 
 function twoStepButton(label, onConfirm, opts = {}) {
@@ -612,7 +687,6 @@ function twoStepButton(label, onConfirm, opts = {}) {
     type: 'button',
     disabled: Boolean(opts.disabled),
     dataset: { focusKey: opts.focusKey || key },
-    'aria-live': 'polite',
     onclick: async () => {
       if (!armed) {
         ui.confirm[key] = true;
@@ -662,8 +736,8 @@ function focusLabel(el) {
 }
 
 function captureFocus() {
-  const el = document.activeElement;
-  const main = document.getElementById('main');
+  const el = /** @type {any} */ (document.activeElement);
+  const main = /** @type {any} */ (document.getElementById('main'));
   if (!el || !main || !main.contains(el)) return null;
   if (el.dataset && el.dataset.model) {
     let start = null; let end = null;
@@ -681,7 +755,7 @@ function captureFocus() {
 
 function restoreFocus(focus) {
   if (!focus) return;
-  const main = document.getElementById('main');
+  const main = /** @type {any} */ (document.getElementById('main'));
   if (!main) return;
   if (focus.kind === 'key') {
     const el = [...main.querySelectorAll('[data-focus-key]')].find((candidate) => candidate.dataset.focusKey === focus.key);
@@ -759,16 +833,13 @@ function render() {
   if (!layout) return;
   const colA = layout.children[0];
   const colB = layout.children[1];
-  if (S.you.isMaster && ui.form.transferTo) {
-    const target = pub.clients.find((client) => client.id === ui.form.transferTo);
-    if (!target || target.isMaster || (pub.phase !== 'lobby' && !target.connected)) ui.form.transferTo = '';
-  }
   const uiKey = signature([ui, rolesMeta]);
+  const stepperKey = signature([...stepperPending.entries()]);
   const youKey = signature(S.you);
   if (pub.phase === 'lobby') {
-    renderSlot(colA, 'village', renderVillageCard, signature([pub.expectedPlayers, pub.players, pub.deckSize, pub.extraCardCount, pub.roleCounts, pub.settings, uiKey]));
+    renderSlot(colA, 'village', renderVillageCard, signature([pub.expectedPlayers, pub.players, pub.deckSize, pub.extraCardCount, pub.roleCounts, pub.settings, uiKey, stepperKey]));
     renderSlot(colA, 'profiles', renderProfilesCard, signature([pub.players, pub.clients, S.you.playerId, S.you.isMaster, S.you.clientId, uiKey]));
-    renderSlot(colA, 'roles', renderRolesCard, signature([pub.roleCounts, pub.deckSize, pub.extraCardCount, uiKey]));
+    renderSlot(colA, 'roles', renderRolesCard, signature([pub.roleCounts, pub.deckSize, pub.extraCardCount, uiKey, stepperKey]));
     renderSlot(colA, 'options', renderOptionsCard, signature([pub.settings, uiKey]));
     renderSlot(colB, 'private', renderPrivateCard, signature([youKey, pub.settings, pub.phase, pub.day, pub.night, activeProfileId, uiKey]));
     renderSlot(colB, 'clients', renderClientsCard, signature([pub.clients, uiKey]));
@@ -881,8 +952,8 @@ function renderVillageCard() {
   card.append(h('div', { class: 'stepper-row' },
     h('span', {}, 'Joueurs attendus'),
     stepper(pub.expectedPlayers, 6, 18,
-      (v) => runSequential('expectedPlayers', () => api('/api/lobby/expected-players', { method: 'PUT', body: { count: v } })),
-      'Nombre de joueurs attendus')));
+      (v) => api('/api/lobby/expected-players', { method: 'PUT', body: { count: v } }),
+      'Nombre de joueurs attendus', 'expectedPlayers')));
   card.append(h('p', { class: 'note' },
     `${pub.players.length} profil(s) créé(s) · Paquet : ${pub.deckSize} cartes · ${pub.extraCardCount} carte(s) écartée(s)`));
   const checks = lobbyChecks(pub);
@@ -1056,8 +1127,8 @@ function renderRolesCard() {
       h('p', { class: 'role-desc' }, meta.description),
       h('div', { class: 'role-stepper' },
         stepper(count, 0, id === 'loup' || id === 'villageois' ? 18 : 1,
-          (v) => runSequential(`role.${id}`, () => api(`/api/lobby/roles/${encodeURIComponent(id)}`, { method: 'PUT', body: { count: v } })),
-          `Nombre de cartes ${meta.name}`)));
+          (v) => api(`/api/lobby/roles/${encodeURIComponent(id)}`, { method: 'PUT', body: { count: v } }),
+          `Nombre de cartes ${meta.name}`, `role.${id}`)));
     grid.append(roleCard);
   }
   card.append(grid);
@@ -1822,8 +1893,9 @@ async function loadRoles() {
 function bindGlobalListeners() {
   const main = document.getElementById('main');
   main.addEventListener('input', (event) => {
-    const key = event.target && event.target.dataset ? event.target.dataset.model : null;
-    if (key) ui.form[key] = event.target.value;
+    const target = /** @type {any} */ (event.target);
+    const key = target && target.dataset ? target.dataset.model : null;
+    if (key) ui.form[key] = target.value;
   });
   window.addEventListener('beforeunload', () => cleanupWs());
 }
@@ -1848,7 +1920,7 @@ async function init() {
       }
     } catch (err) {
       if (err.status === 401) {
-        localStorage.removeItem(`lg.token.${roomCode}`);
+        purgeRoomTokens();
         token = null;
         toast('Session expirée : rejoignez le salon.', 'info');
       } else {
@@ -1858,5 +1930,3 @@ async function init() {
   }
   render();
 }
-
-init();

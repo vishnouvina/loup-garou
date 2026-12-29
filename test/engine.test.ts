@@ -624,38 +624,53 @@ test('le PIN se verrouille après cinq échecs et se réinitialise au salon', as
   });
   assert.equal(player.pinFailures, 5);
   assert.ok(player.pinLockedUntil);
+  assert.ok(player.pinLastFailureAt);
   await assert.rejects(engine.claimPlayer(client.id, player.id, '1234'), /Trop de tentatives/);
   player.pinLockedUntil = new Date(Date.now() - 1000).toISOString();
   await engine.claimPlayer(client.id, player.id, '1234');
   assert.equal(client.playerId, player.id);
   assert.equal(player.pinFailures, 0);
   assert.equal(player.pinLockedUntil, null);
+  assert.equal(player.pinLastFailureAt, null);
   state.phase = 'mayor';
   await assert.rejects(engine.resetPin(player.id, '5678'), /salon/);
 });
 
-test('le verrouillage du PIN progresse après chaque cycle de cinq échecs', async () => {
+test('les échecs du PIN décroissent avec le temps et le verrou est plafonné à 60 secondes', async () => {
   const state = createInitialState('TEST');
   const engine = new GameEngine(state);
   const player = await engine.addPlayer('Alice', null, '1234');
   const client = engine.addClient('Téléphone');
-  const failFiveTimes = async () => {
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      if (player.pinLockedUntil) player.pinLockedUntil = new Date(Date.now() - 1000).toISOString();
-      await assert.rejects(engine.claimPlayer(client.id, player.id, '9999'));
-    }
-  };
-  await failFiveTimes();
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await assert.rejects(engine.claimPlayer(client.id, player.id, '9999'));
+  }
   assert.equal(player.pinFailures, 5);
-  const firstLock = Date.parse(player.pinLockedUntil!);
-  await failFiveTimes();
-  assert.equal(player.pinFailures, 10);
-  const secondLock = Date.parse(player.pinLockedUntil!);
-  assert.ok(secondLock - Date.now() > firstLock - Date.now() + 10_000);
+  assert.ok(player.pinLockedUntil);
+  assert.ok(Date.parse(player.pinLockedUntil) - Date.now() <= 15_000);
+
+  player.pinLockedUntil = new Date(Date.now() - 1000).toISOString();
+  player.pinLastFailureAt = new Date(Date.now() - 120_000).toISOString();
+  await assert.rejects(engine.claimPlayer(client.id, player.id, '9999'), /Code privé incorrect/);
+  assert.equal(player.pinFailures, 2);
+  assert.equal(player.pinLockedUntil, null);
+
+  player.pinFailures = 12;
+  player.pinLastFailureAt = new Date().toISOString();
+  await assert.rejects(engine.claimPlayer(client.id, player.id, '9999'), (error) => {
+    assert.ok(error instanceof GameError);
+    assert.equal(error.statusCode, 429);
+    return true;
+  });
+  assert.equal(player.pinFailures, 13);
+  assert.ok(player.pinLockedUntil);
+  const lockDuration = Date.parse(player.pinLockedUntil) - Date.now();
+  assert.ok(lockDuration > 59_000 && lockDuration <= 60_000);
+
   player.pinLockedUntil = new Date(Date.now() - 1000).toISOString();
   await engine.claimPlayer(client.id, player.id, '1234');
   assert.equal(player.pinFailures, 0);
   assert.equal(player.pinLockedUntil, null);
+  assert.equal(player.pinLastFailureAt, null);
 });
 
 test('une action nocturne inconnue est refusée sans bloquer la suivante', async () => {
