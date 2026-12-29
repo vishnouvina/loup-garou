@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { SilentNarrator } from '../src/narrator.js';
+import { GameServer } from '../src/server.js';
+import type { RoleId } from '../src/types.js';
+
+async function harness() {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-test-'));
+  const server = new GameServer({
+    dataDir,
+    publicDir: path.resolve(process.cwd(), 'public'),
+    narratorFactory: (onUpdate) => new SilentNarrator(onUpdate),
+    random: () => 0.42,
+  });
+  await server.listen(0, '127.0.0.1');
+  const base = `http://127.0.0.1:${server.portNumber}`;
+  return { dataDir, server, base };
+}
+
+async function api(base: string, route: string, options: { method?: string; token?: string; body?: unknown } = {}) {
+  const response = await fetch(`${base}${route}`, {
+    method: options.method ?? 'GET',
+    headers: {
+      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+      ...(route.startsWith('/api/host') ? { 'X-Loup-Garou-Host': '1' } : {}),
+    },
+    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+  });
+  const text = await response.text();
+  let data: unknown = null;
+  if (text) {
+    try { data = JSON.parse(text); } catch { data = text; }
+  }
+  return { status: response.status, data, text };
+}
+
+async function join(base: string, roomCode: string, name: string) {
+  const result = await api(base, '/api/session', { method: 'POST', body: { roomCode, name } });
+  assert.equal(result.status, 201, result.text);
+  const data = result.data as { token: string; clientId: string };
+  return data;
+}
+
+test('la console Mac protège la clé et les routes maître', async (t) => {
+  const { dataDir, server, base } = await harness();
+  t.after(async () => { await server.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  const roomCode = server.state.roomCode;
+  const first = await join(base, roomCode, 'Téléphone A');
+  const second = await join(base, roomCode, 'Téléphone B');
+
+  const forbidden = await api(base, '/api/master/start', { method: 'POST', token: first.token });
+  assert.equal(forbidden.status, 403);
+  const claimed = await api(base, '/api/master/claim', { method: 'POST', token: first.token });
+  assert.equal(claimed.status, 200);
+  const secondClaim = await api(base, '/api/master/claim', { method: 'POST', token: second.token });
+  assert.equal(secondClaim.status, 409);
+
+  const fakeKey = 'test-key-not-a-real-secret';
+  const saved = await api(base, '/api/host/settings', { method: 'POST', body: { apiKey: fakeKey } });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.text.includes(fakeKey), false);
+  const status = await api(base, '/api/host/status');
+  assert.equal(status.status, 200);
+  assert.equal((status.data as { hasApiKey: boolean }).hasApiKey, true);
+  assert.equal(status.text.includes(fakeKey), false);
+  assert.match((status.data as { qrDataUrl: string }).qrDataUrl, /^data:image\/png;base64,/);
+  assert.equal(statSync(path.join(dataDir, 'config.json')).mode & 0o777, 0o600);
+  const reboundStatus = await new Promise<number>((resolve, reject) => {
+    const url = new URL(base);
+    const request = httpRequest({
+      hostname: url.hostname,
+      port: url.port,
+      path: '/api/host/status',
+      headers: { Host: 'evil.example' },
+    }, (response) => {
+      response.resume();
+      response.on('end', () => resolve(response.statusCode ?? 0));
+    });
+    request.on('error', reject);
+    request.end();
+  });
+  assert.equal(reboundStatus, 403);
+  const csrf = await fetch(`${base}/api/host/restart`, { method: 'POST' });
+  assert.equal(csrf.status, 403);
+
+  const transferred = await api(base, '/api/host/master', { method: 'POST', body: { clientId: second.clientId } });
+  assert.equal(transferred.status, 204);
+  const oldMaster = await api(base, '/api/master/restart', { method: 'POST', token: first.token });
+  assert.equal(oldMaster.status, 403);
+});
+
+test('les profils exigent le PIN et les secrets ne fuient pas dans les états', async (t) => {
+  const { dataDir, server, base } = await harness();
+  t.after(async () => { await server.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  const first = await join(base, server.state.roomCode, 'Écran A');
+  const second = await join(base, server.state.roomCode, 'Écran B');
+  const created = await api(base, '/api/players', {
+    method: 'POST', token: first.token, body: { name: 'Alice', pin: '1234', photo: null },
+  });
+  assert.equal(created.status, 201);
+  const playerId = (created.data as { playerId: string }).playerId;
+
+  const wrong = await api(base, `/api/players/${playerId}/claim`, { method: 'POST', token: second.token, body: { pin: '9999' } });
+  assert.equal(wrong.status, 403);
+  const claimed = await api(base, `/api/players/${playerId}/claim`, { method: 'POST', token: second.token, body: { pin: '1234' } });
+  assert.equal(claimed.status, 200);
+  assert.equal((claimed.data as { you: { playerId: string } }).you.playerId, playerId);
+  const duplicate = await api(base, `/api/players/${playerId}/claim`, { method: 'POST', token: first.token, body: { pin: '1234' } });
+  assert.equal(duplicate.status, 409);
+
+  const state = await api(base, '/api/state', { token: first.token });
+  assert.equal(state.text.includes('pinHash'), false);
+  assert.equal(state.text.includes('pinSalt'), false);
+  assert.equal(state.text.includes(first.token), false);
+  assert.equal(state.text.includes(second.token), false);
+});
+
+test('le mode passe-téléphone permet une partie sans profil réclamé sans dévoiler les rôles', async (t) => {
+  const { dataDir, server, base } = await harness();
+  t.after(async () => { await server.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  const master = await join(base, server.state.roomCode, 'Téléphone unique');
+  const spectator = await join(base, server.state.roomCode, 'Écran public');
+  await api(base, '/api/master/claim', { method: 'POST', token: master.token });
+  for (let index = 0; index < 6; index += 1) {
+    const result = await api(base, '/api/players', {
+      method: 'POST', token: master.token, body: { name: `Joueur ${index}`, pin: '1234', photo: null },
+    });
+    assert.equal(result.status, 201);
+  }
+  await api(base, '/api/lobby/expected-players', { method: 'PUT', token: master.token, body: { count: 6 } });
+  const zeroCounts: Record<RoleId, number> = { chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 };
+  for (const [roleId, count] of Object.entries(zeroCounts)) {
+    await api(base, `/api/lobby/roles/${roleId}`, { method: 'PUT', token: master.token, body: { count } });
+  }
+  await api(base, '/api/lobby/settings', { method: 'PUT', token: master.token, body: { sharedScreenMode: true } });
+  const started = await api(base, '/api/master/start', { method: 'POST', token: master.token });
+  assert.equal(started.status, 204, started.text);
+
+  const masterState = await api(base, '/api/state', { token: master.token });
+  const masterData = masterState.data as { you: { sharedPlayers: Array<{ role: unknown }> }; public: { players: Array<{ revealedRole: unknown }> } };
+  assert.equal(masterData.you.sharedPlayers.length, 6);
+  assert.ok(masterData.you.sharedPlayers.every((player) => player.role !== null));
+  assert.ok(masterData.public.players.every((player) => player.revealedRole === null));
+
+  const spectatorState = await api(base, '/api/state', { token: spectator.token });
+  const spectatorData = spectatorState.data as { you: { sharedPlayers: unknown[]; role: unknown }; public: { players: Array<{ revealedRole: unknown }> } };
+  assert.equal(spectatorData.you.sharedPlayers.length, 0);
+  assert.equal(spectatorData.you.role, null);
+  assert.ok(spectatorData.public.players.every((player) => player.revealedRole === null));
+});
+
+test('la partie et la configuration survivent à un redémarrage du serveur', async (t) => {
+  const { dataDir, server, base } = await harness();
+  const roomCode = server.state.roomCode;
+  const client = await join(base, roomCode, 'Écran persistant');
+  await api(base, '/api/players', { method: 'POST', token: client.token, body: { name: 'Alice', pin: '1234', photo: null } });
+  await api(base, '/api/host/settings', { method: 'POST', body: { apiKey: 'temporary-test-key' } });
+  await server.close();
+
+  const restarted = new GameServer({ dataDir, narratorFactory: (onUpdate) => new SilentNarrator(onUpdate) });
+  t.after(async () => { await restarted.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  assert.equal(restarted.state.roomCode, roomCode);
+  assert.equal(restarted.state.players.length, 1);
+  assert.ok(restarted.state.clients.every((client) => !client.connected));
+  assert.equal(restarted.storage.loadConfig().apiKey, 'temporary-test-key');
+});

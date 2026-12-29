@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Console Mac · Loup-Garou Thiercelieux</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="host-body">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-title">Loup-Garou</span>
+      <span class="brand-sub">Console du Mac hôte</span>
+    </div>
+    <div class="topbar-meta">
+      <span id="host-phase" class="chip">—</span>
+      <span id="host-conn" class="conn-dot idle">Connexion…</span>
+    </div>
+  </header>
+  <main class="main host-grid">
+    <div id="host-banner" class="host-banner" hidden></div>
+    <section class="card">
+      <h2>Rejoindre la partie</h2>
+      <div class="host-join">
+        <img id="host-qr" class="host-qr" alt="QR code pour rejoindre le salon" width="256" height="256">
+        <div>
+          <p class="host-room">Salon <strong id="host-room">----</strong></p>
+          <p class="host-url" id="host-url">Chargement…</p>
+          <div class="btn-row">
+            <button id="host-copy" class="btn" type="button">Copier le lien</button>
+            <a id="host-open" class="btn btn-ghost" target="_blank" rel="noopener">Ouvrir dans un onglet</a>
+          </div>
+          <p class="note">Les téléphones scannent le QR code ou ouvrent ce lien, puis saisissent le code du salon.</p>
+        </div>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Écrans connectés</h2>
+      <ul id="host-clients" class="host-clients"></ul>
+    </section>
+    <section class="card">
+      <h2>Narration Mistral</h2>
+      <p id="host-key-status" class="note">Vérification…</p>
+      <p id="host-narrator-error" class="note note-error" hidden></p>
+      <form id="host-settings" class="form-grid" autocomplete="off">
+        <label>Clé API Mistral
+          <input id="set-apikey" type="password" autocomplete="new-password" placeholder="Jamais réaffichée">
+        </label>
+        <label>Modèle LLM
+          <input id="set-llm" class="input" type="text" placeholder="Ex. mistral-small-latest">
+        </label>
+        <label>Modèle TTS
+          <input id="set-tts" class="input" type="text" placeholder="Ex. voxtral-mini-tts">
+        </label>
+        <label>Voix TTS (identifiant)
+          <input id="set-voice" class="input" type="text" placeholder="Ex. voice-id">
+        </label>
+        <div class="btn-row">
+          <button class="btn btn-primary" type="submit">Enregistrer les paramètres</button>
+        </div>
+      </form>
+      <p class="note">La clé est stockée localement sur ce Mac et n’est jamais réaffichée. Sans clé, la narration utilise la voix française de l’appareil.</p>
+    </section>
+    <section class="card">
+      <h2>Zone sensible</h2>
+      <p class="note">Réinitialise la partie : tous les écrans retournent au salon, les rôles sont effacés.</p>
+      <button id="host-restart" class="btn btn-danger" type="button">Réinitialiser la partie</button>
+    </section>
+  </main>
+  <div id="toasts" class="toasts" aria-live="assertive"></div>
+  <script src="/host.js" defer></script>
+</body>
+</html>

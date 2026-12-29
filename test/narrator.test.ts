@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { MistralNarrator } from '../src/narrator.js';
+import { LocalStorage, type AppConfig } from '../src/storage.js';
+import type { NarrativeItem } from '../src/types.js';
+
+function item(): NarrativeItem {
+  return {
+    id: 'a'.repeat(32),
+    day: 1,
+    phase: 'night',
+    text: 'La nuit tombe sur le village.',
+    createdAt: new Date().toISOString(),
+    audioStatus: 'pending',
+    audioFile: null,
+    playedBy: [],
+  };
+}
+
+async function waitFor(predicate: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.fail('Condition async non atteinte.');
+}
+
+function config(apiKey: string): AppConfig {
+  return { apiKey, llmModel: 'mistral-small-latest', ttsModel: 'voxtral-mini-tts-3-0', ttsVoiceId: 'voice_3159' };
+}
+
+test('sans clé, le narrateur reste local et ne fait aucun appel réseau', async (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-narrator-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const storage = new LocalStorage(dataDir);
+  const narrative = item();
+  let calls = 0;
+  const fetchMock: typeof fetch = async () => { calls += 1; throw new Error('Réseau interdit dans ce test'); };
+  const narrator = new MistralNarrator(() => config(''), storage, () => undefined, fetchMock);
+  narrator.process(narrative, { kind: 'night', facts: { night: 1 } });
+  await waitFor(() => narrative.audioStatus === 'disabled');
+  assert.equal(calls, 0);
+});
+
+test('Mistral LLM reformule et Mistral TTS produit un MP3 avec la voix française configurée', async (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-narrator-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const storage = new LocalStorage(dataDir);
+  const narrative = item();
+  const calls: Array<{ url: string; body: Record<string, unknown>; authorization: string }> = [];
+  const fetchMock: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    const headers = init?.headers as Record<string, string>;
+    calls.push({ url, body, authorization: headers.Authorization ?? '' });
+    if (url.endsWith('/chat/completions')) {
+      return Response.json({ choices: [{ message: { content: 'Le village retient son souffle. La nuit révèle ses premiers secrets.' } }] });
+    }
+    return Response.json({ audio_data: Buffer.from('fake-mp3-audio').toString('base64') });
+  };
+  const narrator = new MistralNarrator(() => config('fake-test-key'), storage, () => undefined, fetchMock);
+  narrator.process(narrative, { kind: 'night', facts: { night: 1 } });
+  await waitFor(() => narrative.audioStatus === 'ready');
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]?.url, 'https://api.mistral.ai/v1/chat/completions');
+  assert.equal(calls[1]?.url, 'https://api.mistral.ai/v1/audio/speech');
+  assert.equal(calls[0]?.authorization, 'Bearer fake-test-key');
+  assert.equal(calls[1]?.body.model, 'voxtral-mini-tts-3-0');
+  assert.equal(calls[1]?.body.voice_id, 'voice_3159');
+  assert.equal(calls[1]?.body.language, 'fr');
+  assert.equal(calls[1]?.body.input, narrative.text);
+  assert.match(narrative.text, /premiers secrets/);
+  assert.ok(narrative.audioFile);
+  assert.equal(storage.readAudio(narrative.audioFile).toString(), 'fake-mp3-audio');
+});
+
+test('le LLM ne peut pas introduire un rôle absent des faits publics', async (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-narrator-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const storage = new LocalStorage(dataDir);
+  const narrative = item();
+  const fetchMock: typeof fetch = async (input) => {
+    if (String(input).endsWith('/chat/completions')) {
+      return Response.json({ choices: [{ message: { content: 'Alice est Simple Loup-Garou. Le village dort.' } }] });
+    }
+    return Response.json({ audio_data: Buffer.from('audio').toString('base64') });
+  };
+  const narrator = new MistralNarrator(() => config('fake-test-key'), storage, () => undefined, fetchMock);
+  narrator.process(narrative, { kind: 'night', facts: { night: 1 } });
+  await waitFor(() => narrative.audioStatus === 'ready');
+  assert.equal(narrative.text, 'La nuit tombe sur le village.');
+});
+
+test('une panne LLM conserve le texte de secours et ne bloque pas le TTS', async (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-narrator-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const storage = new LocalStorage(dataDir);
+  const narrative = item();
+  const fetchMock: typeof fetch = async (input) => {
+    if (String(input).endsWith('/chat/completions')) return new Response('indisponible', { status: 503 });
+    return Response.json({ audio_data: Buffer.from('audio').toString('base64') });
+  };
+  const narrator = new MistralNarrator(() => config('fake-test-key'), storage, () => undefined, fetchMock);
+  narrator.process(narrative, { kind: 'night', facts: {} });
+  await waitFor(() => narrative.audioStatus === 'ready');
+  assert.equal(narrative.text, 'La nuit tombe sur le village.');
+  assert.match(narrator.status.lastError ?? '', /LLM est indisponible/);
+});
