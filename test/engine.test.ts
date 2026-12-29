@@ -3,7 +3,7 @@ import test from 'node:test';
 import { GameEngine, GameError, createInitialState } from '../src/engine.js';
 import { serializeForClient, serializePublic } from '../src/serialize.js';
 import { normalizeRoleCounts } from '../src/roles.js';
-import type { GameState, RoleId } from '../src/types.js';
+import type { GameState, NightAction, RoleId } from '../src/types.js';
 
 async function setup(counts: Partial<Record<RoleId, number>>, playerCount = 6) {
   const state = createInitialState('TEST');
@@ -51,6 +51,20 @@ test('le maître ne peut pas être retiré pendant une partie', async () => {
   state.phase = 'mayor';
   assert.throws(() => engine.setMaster(null), /doit rester désigné/);
   assert.equal(state.masterClientId, master.id);
+});
+
+test('le maître ne peut pas être transféré à un écran hors ligne pendant une partie', () => {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state);
+  const master = engine.addClient('Maître');
+  const offline = engine.addClient('Hors ligne');
+  engine.setMaster(master.id);
+  engine.setClientConnected(offline.id, false);
+  state.phase = 'night';
+  assert.throws(() => engine.setMaster(offline.id), /doit être connecté/);
+  assert.equal(state.masterClientId, master.id);
+  state.phase = 'lobby';
+  assert.doesNotThrow(() => engine.setMaster(offline.id));
 });
 
 test('le redémarrage ajuste le paquet au nombre de profils', async () => {
@@ -618,6 +632,44 @@ test('le PIN se verrouille après cinq échecs et se réinitialise au salon', as
   assert.equal(player.pinLockedUntil, null);
   state.phase = 'mayor';
   await assert.rejects(engine.resetPin(player.id, '5678'), /salon/);
+});
+
+test('le verrouillage du PIN progresse après chaque cycle de cinq échecs', async () => {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state);
+  const player = await engine.addPlayer('Alice', null, '1234');
+  const client = engine.addClient('Téléphone');
+  const failFiveTimes = async () => {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      if (player.pinLockedUntil) player.pinLockedUntil = new Date(Date.now() - 1000).toISOString();
+      await assert.rejects(engine.claimPlayer(client.id, player.id, '9999'));
+    }
+  };
+  await failFiveTimes();
+  assert.equal(player.pinFailures, 5);
+  const firstLock = Date.parse(player.pinLockedUntil!);
+  await failFiveTimes();
+  assert.equal(player.pinFailures, 10);
+  const secondLock = Date.parse(player.pinLockedUntil!);
+  assert.ok(secondLock - Date.now() > firstLock - Date.now() + 10_000);
+  player.pinLockedUntil = new Date(Date.now() - 1000).toISOString();
+  await engine.claimPlayer(client.id, player.id, '1234');
+  assert.equal(player.pinFailures, 0);
+  assert.equal(player.pinLockedUntil, null);
+});
+
+test('une action nocturne inconnue est refusée sans bloquer la suivante', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const wolf = playerByRole(state, 'loup');
+  const victim = state.players.find((player) => player.roleId === 'villageois');
+  assert.ok(victim);
+  const revision = state.revision;
+  assert.throws(() => engine.submitNightAction(wolf.id, { type: 'inconnue' } as unknown as NightAction), /Type d’action nocturne invalide/);
+  assert.equal(state.revision, revision);
+  assert.equal(state.night?.actions[wolf.id], undefined);
+  engine.submitNightAction(wolf.id, { type: 'wolf', targetId: victim.id });
+  assert.equal(victim.alive, false);
 });
 
 test('le Voleur peut conserver son rôle quand une carte est écartée', async () => {

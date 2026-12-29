@@ -45,7 +45,7 @@ test('sans clé, le narrateur reste local et ne fait aucun appel réseau', async
   assert.equal(calls, 0);
 });
 
-test('Mistral LLM reformule et Mistral TTS produit un MP3 avec la voix française configurée', async (t) => {
+test('Mistral LLM choisit une ambiance fixe et Mistral TTS produit un MP3 avec la voix française configurée', async (t) => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-narrator-'));
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));
   const storage = new LocalStorage(dataDir);
@@ -57,7 +57,7 @@ test('Mistral LLM reformule et Mistral TTS produit un MP3 avec la voix français
     const headers = init?.headers as Record<string, string>;
     calls.push({ url, body, authorization: headers.Authorization ?? '' });
     if (url.endsWith('/chat/completions')) {
-      return Response.json({ choices: [{ message: { content: 'Le village retient son souffle. La nuit révèle ses premiers secrets.' } }] });
+      return Response.json({ choices: [{ message: { content: '2' } }] });
     }
     return Response.json({ audio_data: Buffer.from('fake-mp3-audio').toString('base64') });
   };
@@ -72,13 +72,14 @@ test('Mistral LLM reformule et Mistral TTS produit un MP3 avec la voix français
   assert.equal(calls[1]?.body.model, 'voxtral-mini-tts-3-0');
   assert.equal(calls[1]?.body.voice_id, 'voice_3159');
   assert.equal(calls[1]?.body.language, 'fr');
+  assert.equal(calls[0]?.body.max_tokens, 8);
   assert.equal(calls[1]?.body.input, narrative.text);
-  assert.match(narrative.text, /premiers secrets/);
+  assert.equal(narrative.text, 'Le vent se lève doucement sur le village. La nuit tombe sur le village.');
   assert.ok(narrative.audioFile);
   assert.equal(storage.readAudio(narrative.audioFile).toString(), 'fake-mp3-audio');
 });
 
-test('le LLM ne peut pas introduire un rôle absent des faits publics', async (t) => {
+test('une réponse libre du LLM ne peut pas modifier les faits publics', async (t) => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-narrator-'));
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));
   const storage = new LocalStorage(dataDir);

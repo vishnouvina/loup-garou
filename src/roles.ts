@@ -24,7 +24,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     team: 'loups',
     description: 'Sous la lune, la meute ne fait qu’une.',
     rule: 'Chaque nuit, les loups choisissent ensemble une victime. Ils gagnent à égalité numérique avec les villageois.',
-    accent: '#b84a4a',
+    accent: '#b04343',
   },
   petite_fille: {
     id: 'petite_fille',

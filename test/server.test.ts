@@ -146,7 +146,10 @@ test('les profils exigent le PIN et les secrets ne fuient pas dans les états', 
   const wrongUnclaim = await api(base, `/api/players/${playerId}/unclaim`, { method: 'POST', token: first.token });
   assert.equal(wrongUnclaim.status, 403);
 
+  const queryOnlyState = await fetch(`${base}/api/state?token=${encodeURIComponent(first.token)}`);
+  assert.equal(queryOnlyState.status, 401);
   const state = await api(base, '/api/state', { token: first.token });
+  assert.equal(state.status, 200);
   assert.equal(state.text.includes('pinHash'), false);
   assert.equal(state.text.includes('pinSalt'), false);
   assert.equal(state.text.includes(first.token), false);
@@ -184,6 +187,39 @@ test('les photos sont externalisées, authentifiées et cachées par ETag', asyn
   const deleted = await api(base, `/api/players/${player.id}`, { method: 'DELETE', token: client.token });
   assert.equal(deleted.status, 204);
   assert.equal(existsSync(photoPath), false);
+});
+
+test('la création d’un profil avec photo reste atomique face au lancement de la partie', async (t) => {
+  const { dataDir, server, base } = await harness();
+  t.after(async () => { await server.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  const master = await join(base, server.state.roomCode, 'Maître');
+  await api(base, '/api/master/claim', { method: 'POST', token: master.token });
+  await api(base, '/api/lobby/expected-players', { method: 'PUT', token: master.token, body: { count: 6 } });
+  const counts: Record<RoleId, number> = { chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 };
+  for (const [roleId, count] of Object.entries(counts)) {
+    await api(base, `/api/lobby/roles/${roleId}`, { method: 'PUT', token: master.token, body: { count } });
+  }
+  await api(base, '/api/lobby/settings', { method: 'PUT', token: master.token, body: { sharedScreenMode: true } });
+  for (let index = 0; index < 5; index += 1) {
+    await api(base, '/api/players', { method: 'POST', token: master.token, body: { name: `Joueur ${index}`, pin: '1234', photo: null } });
+  }
+
+  const mutate = (server as unknown as { mutate<T>(operation: () => T | Promise<T>): Promise<T> }).mutate.bind(server);
+  const originalSavePhoto = server.storage.savePhoto.bind(server.storage);
+  let interleaved: Promise<unknown> | null = null;
+  server.storage.savePhoto = (playerId, dataUrl) => {
+    const filename = originalSavePhoto(playerId, dataUrl);
+    interleaved = mutate(() => server.engine.startGame());
+    return filename;
+  };
+  const photo = `data:image/png;base64,${Buffer.from('photo-race').toString('base64')}`;
+  const created = await api(base, '/api/players', { method: 'POST', token: master.token, body: { name: 'Photo Race', pin: '1234', photo } });
+  assert.equal(created.status, 201, created.text);
+  if (interleaved) await interleaved;
+  assert.equal(server.state.phase, 'mayor');
+  assert.equal(server.state.players.length, 6);
+  assert.equal(server.state.players.at(-1)?.name, 'Photo Race');
+  assert.ok(server.state.players.at(-1)?.photo);
 });
 
 test('les entrées invalides renvoient des erreurs 400 explicites', async (t) => {

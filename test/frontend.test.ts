@@ -12,6 +12,7 @@ interface ApiOptions {
 interface FrontendHarness {
   playerActionKey(key: string): string;
   runAction(key: string | null, operation: () => unknown): Promise<unknown>;
+  runSequential(key: string, operation: () => unknown): Promise<unknown>;
   sendNightAction(action: { type: string; targetId: string | null }): Promise<unknown>;
   setSharedProfile(playerId: string): void;
   setIndividualScreen(): void;
@@ -20,6 +21,25 @@ interface FrontendHarness {
   setApi(api: (route: string, options?: ApiOptions) => unknown): void;
   uiSignature(): string;
   busyKeys(): string[];
+  captureFocus(): unknown;
+  restoreFocus(focus: unknown): void;
+  setActiveElement(element: unknown): void;
+  setMainElements(elements: unknown[]): void;
+  createElement(tagName: string): FakeElement;
+  resetSession(): void;
+  sessionGeneration(): number;
+  setSession(room: string, sessionToken: string): void;
+  state(): unknown;
+  queueSize(): number;
+  showPinModal(pin: string, name: string): void;
+  closeModal(): void;
+  keydownListeners(): number;
+  narrativeSignature(): string;
+  scrollNarrative(top: number, atBottom: boolean): void;
+  connectWs(): void;
+  webSocketCount(): number;
+  webSocketHandler(index: number, handler: 'onopen' | 'onerror'): () => void;
+  connectionState(): string;
 }
 
 interface Deferred<T> {
@@ -33,6 +53,30 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve };
 }
 
+interface FakeElement {
+  nodeType: number;
+  tagName: string;
+  dataset: Record<string, string>;
+  children: FakeElement[];
+  disabled: boolean;
+  isConnected: boolean;
+  textContent: string;
+  className: string;
+  value: string;
+  listeners: Map<string, Array<(...args: unknown[]) => unknown>>;
+  append(...nodes: unknown[]): void;
+  replaceChildren(...nodes: unknown[]): void;
+  addEventListener(type: string, listener: (...args: unknown[]) => unknown): void;
+  removeEventListener(type: string, listener: (...args: unknown[]) => unknown): void;
+  setAttribute(name: string, value: string): void;
+  getAttribute(name: string): string | null;
+  querySelectorAll(selector: string): FakeElement[];
+  contains(element: unknown): boolean;
+  matches(selector: string): boolean;
+  focus(): void;
+  remove(): void;
+}
+
 function createHarness(): FrontendHarness {
   const source = readFileSync(path.resolve(process.cwd(), 'public/app.js'), 'utf8');
   const initOffset = source.lastIndexOf('\ninit();');
@@ -41,6 +85,7 @@ function createHarness(): FrontendHarness {
 globalThis.__frontend = {
   playerActionKey,
   runAction,
+  runSequential,
   sendNightAction,
   setSharedProfile(playerId) {
     S = { public: { settings: { sharedScreenMode: true } }, you: { isMaster: true } };
@@ -55,20 +100,155 @@ globalThis.__frontend = {
   setApi(value) { api = value; },
   uiSignature() { return signature(ui); },
   busyKeys() { return [...ui.busy]; },
+  captureFocus,
+  restoreFocus,
+  setActiveElement(value) { document.activeElement = value; },
+  setMainElements(value) { document.getElementById('main').replaceChildren(...value); },
+  createElement(tagName) { return document.createElement(tagName); },
+  resetSession,
+  sessionGeneration() { return sessionGeneration; },
+  setSession(room, sessionToken) { roomCode = room; token = sessionToken; },
+  state() { return S; },
+  queueSize() { return actionQueues.size; },
+  showPinModal,
+  closeModal() { if (activeModalClose) activeModalClose(); },
+  keydownListeners() { return document.listenerCount('keydown'); },
+  narrativeSignature() { return signature([ui, rolesMeta]); },
+  scrollNarrative(top, atBottom) { narrativeScroll = top; narrativeAtBottom = atBottom; },
+  connectWs,
+  webSocketCount() { return webSockets.length; },
+  webSocketHandler(index, handler) { return webSockets[index][handler]; },
+  connectionState() { return connState; },
 };`;
-  const main = { setAttribute() {} };
+  let activeElement: FakeElement | null = null;
+  const documentListeners = new Map<string, Set<(...args: unknown[]) => unknown>>();
+  const makeElement = (tagName = 'div'): FakeElement => {
+    const element: FakeElement = {
+      nodeType: 1,
+      tagName: tagName.toUpperCase(),
+      dataset: {},
+      children: [],
+      disabled: false,
+      isConnected: true,
+      textContent: '',
+      className: '',
+      value: '',
+      listeners: new Map(),
+      append(...nodes: unknown[]) {
+        for (const node of nodes) {
+          if (node && typeof node === 'object' && 'nodeType' in node) this.children.push(node as FakeElement);
+        }
+      },
+      replaceChildren(...nodes: unknown[]) {
+        this.children = [];
+        this.append(...nodes);
+      },
+      addEventListener(type, listener) {
+        const listeners = this.listeners.get(type) ?? [];
+        listeners.push(listener);
+        this.listeners.set(type, listeners);
+      },
+      removeEventListener(type, listener) {
+        this.listeners.set(type, (this.listeners.get(type) ?? []).filter((candidate) => candidate !== listener));
+      },
+      setAttribute(name, value) {
+        if (name.startsWith('data-')) {
+          const key = name.slice(5).replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase());
+          this.dataset[key] = value;
+        }
+      },
+      getAttribute(name) {
+        if (name === 'aria-label') return this.dataset.ariaLabel ?? null;
+        return null;
+      },
+      querySelectorAll(selector) {
+        const all = (node: FakeElement): FakeElement[] => [node, ...node.children.flatMap(all)];
+        const candidates = this.children.flatMap(all);
+        if (selector === 'button') return candidates.filter((candidate) => candidate.tagName === 'BUTTON');
+        if (selector === '[data-focus-key]') return candidates.filter((candidate) => candidate.dataset.focusKey);
+        if (selector === '[data-model]') return candidates.filter((candidate) => candidate.dataset.model);
+        if (selector === 'button, a[href], select') return candidates.filter((candidate) => ['BUTTON', 'A', 'SELECT'].includes(candidate.tagName));
+        return [];
+      },
+      contains(candidate) {
+        return candidate === this || this.children.some((child) => child.contains(candidate));
+      },
+      matches(selector) {
+        return selector.split(',').some((part) => part.trim().toUpperCase() === this.tagName);
+      },
+      focus() { activeElement = this; document.activeElement = this; },
+      remove() { this.isConnected = false; },
+    };
+    return element;
+  };
+  const main = makeElement('main');
+  const modalRoot = makeElement('div');
+  const document = {
+    activeElement: null as FakeElement | null,
+    getElementById(id: string) {
+      if (id === 'main') return main;
+      if (id === 'modal-root') return modalRoot;
+      return null;
+    },
+    createElement(tagName: string) { return makeElement(tagName); },
+    createTextNode(text: string) { return { nodeType: 3, textContent: text }; },
+    addEventListener(type: string, listener: (...args: unknown[]) => unknown) {
+      const listeners = documentListeners.get(type) ?? new Set();
+      listeners.add(listener);
+      documentListeners.set(type, listeners);
+    },
+    removeEventListener(type: string, listener: (...args: unknown[]) => unknown) {
+      documentListeners.get(type)?.delete(listener);
+    },
+    listenerCount(type: string) { return documentListeners.get(type)?.size ?? 0; },
+  };
+  Object.defineProperty(document, 'activeElement', {
+    get: () => activeElement,
+    set: (value: FakeElement | null) => { activeElement = value; },
+  });
+  const localStorage = new Map<string, string>();
+  const webSockets: Array<{
+    onopen: () => void;
+    onmessage: (event: { data: string }) => void;
+    onclose: () => void;
+    onerror: () => void;
+    close: () => void;
+    readyState: number;
+  }> = [];
+  class FakeWebSocket {
+    static readonly OPEN = 1;
+    readyState = 0;
+    onopen: () => void = () => undefined;
+    onmessage: (event: { data: string }) => void = () => undefined;
+    onclose: () => void = () => undefined;
+    onerror: () => void = () => undefined;
+    constructor(_url: string) { webSockets.push(this); }
+    close() { this.readyState = 3; }
+  }
   const context = createContext({
     console,
-    document: { getElementById: (id: string) => id === 'main' ? main : null },
+    document,
+    localStorage: {
+      getItem: (key: string) => localStorage.get(key) ?? null,
+      setItem: (key: string, value: string) => localStorage.set(key, value),
+      removeItem: (key: string) => localStorage.delete(key),
+    },
     setTimeout,
     clearTimeout,
     setInterval,
     clearInterval,
+    requestAnimationFrame: (callback: () => void) => { callback(); return 1; },
+    cancelAnimationFrame: () => undefined,
+    WebSocket: FakeWebSocket,
+    webSockets,
+    location: { protocol: 'http:', host: 'localhost', pathname: '/' },
+    history: { replaceState: () => undefined },
+    navigator: {},
+    window: { addEventListener: () => undefined },
   });
   runInContext(`${source.slice(0, initOffset)}${instrumentation}`, context, { filename: 'public/app.js' });
   const harness = (context as unknown as { __frontend: FrontendHarness }).__frontend;
   harness.setRender(() => {});
-  harness.setRun((operation) => operation());
   return harness;
 }
 
@@ -127,4 +307,109 @@ test('le double-clic reste bloqué et busy change la signature de rendu', async 
   assert.equal(await first, 'joined');
   assert.equal(harness.uiSignature(), before);
   assert.equal(harness.busyKeys().length, 0);
+});
+
+test('le focus utilise une clé stable au lieu du premier bouton homonyme', () => {
+  const harness = createHarness();
+  const first = harness.createElement('button');
+  const second = harness.createElement('button');
+  first.dataset.focusKey = 'profile.first.reset-pin';
+  second.dataset.focusKey = 'profile.second.reset-pin';
+  let firstFocusCalls = 0;
+  let secondFocusCalls = 0;
+  first.focus = () => { firstFocusCalls += 1; };
+  second.focus = () => { secondFocusCalls += 1; };
+  harness.setMainElements([first, second]);
+  harness.setActiveElement(second);
+  const focus = harness.captureFocus();
+  harness.setActiveElement(null);
+  harness.restoreFocus(focus);
+  assert.equal(firstFocusCalls, 0);
+  assert.equal(secondFocusCalls, 1);
+});
+
+test('les réglages séquentiels conservent l’ordre des requêtes', async () => {
+  const harness = createHarness();
+  const first = deferred<null>();
+  const calls: string[] = [];
+  const firstRequest = harness.runSequential('setting.sharedScreenMode', () => {
+    calls.push('first');
+    return first.promise;
+  });
+  const secondRequest = harness.runSequential('setting.sharedScreenMode', () => {
+    calls.push('second');
+    return null;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, ['first']);
+  first.resolve(null);
+  await Promise.all([firstRequest, secondRequest]);
+  assert.deepEqual(calls, ['first', 'second']);
+  assert.equal(harness.queueSize(), 0);
+});
+
+test('une réponse d’une ancienne session est ignorée et les files sont purgées', async () => {
+  const harness = createHarness();
+  const pending = deferred<{ public: { marker: string }; you: { marker: string } }>();
+  harness.setSession('ROOM', 'old-token');
+  const generation = harness.sessionGeneration();
+  const request = harness.runSequential('expectedPlayers', () => pending.promise);
+  await new Promise((resolve) => setImmediate(resolve));
+  harness.resetSession();
+  assert.equal(harness.sessionGeneration(), generation + 1);
+  assert.equal(harness.state(), null);
+  assert.equal(harness.queueSize(), 0);
+  pending.resolve({ public: { marker: 'stale' }, you: { marker: 'stale' } });
+  assert.equal(await request, null);
+  assert.equal(harness.state(), null);
+});
+
+test('le défilement de la chronique ne change pas la signature des autres cartes', () => {
+  const harness = createHarness();
+  const before = harness.narrativeSignature();
+  harness.scrollNarrative(240, false);
+  assert.equal(harness.narrativeSignature(), before);
+});
+
+test('une ancienne action ne débloque pas la nouvelle session', async () => {
+  const harness = createHarness();
+  const oldPending = deferred<string>();
+  const newPending = deferred<string>();
+  harness.setSession('OLD', 'old-token');
+  const oldAction = harness.runAction('join', () => oldPending.promise);
+  harness.resetSession();
+  harness.setSession('NEW', 'new-token');
+  const newAction = harness.runAction('join', () => newPending.promise);
+  oldPending.resolve('old');
+  await oldAction;
+  assert.equal(harness.busyKeys().join(','), 'join');
+  newPending.resolve('new');
+  await newAction;
+  assert.equal(harness.busyKeys().length, 0);
+});
+
+test('un ancien WebSocket ne change pas la connexion du nouveau', () => {
+  const harness = createHarness();
+  harness.setSession('ROOM', 'token');
+  harness.connectWs();
+  const oldOpen = harness.webSocketHandler(0, 'onopen');
+  const oldError = harness.webSocketHandler(0, 'onerror');
+  harness.connectWs();
+  assert.equal(harness.webSocketCount(), 2);
+  oldOpen();
+  assert.equal(harness.connectionState(), 'idle');
+  harness.webSocketHandler(1, 'onopen')();
+  assert.equal(harness.connectionState(), 'online');
+  oldError();
+  assert.equal(harness.connectionState(), 'online');
+});
+
+test('rouvrir la modale n’empile pas les écouteurs clavier', () => {
+  const harness = createHarness();
+  harness.showPinModal('1234', 'Alice');
+  assert.equal(harness.keydownListeners(), 1);
+  harness.showPinModal('5678', 'Bob');
+  assert.equal(harness.keydownListeners(), 1);
+  harness.closeModal();
+  assert.equal(harness.keydownListeners(), 0);
 });

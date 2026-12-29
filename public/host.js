@@ -11,6 +11,7 @@ let pendingMaster = null;
 let pendingMasterTimer = null;
 let clientsSignature = '';
 const dirtyFields = new Set();
+let pendingRequests = 0;
 
 function el(id) {
   return document.getElementById(id);
@@ -27,23 +28,35 @@ function toast(message, kind = 'error') {
   setTimeout(() => node.remove(), 5200);
 }
 
+function syncBusyFlag() {
+  const main = document.querySelector('main');
+  if (main) main.setAttribute('aria-busy', pendingRequests ? 'true' : 'false');
+}
+
 async function hostApi(path, { method = 'GET', body } = {}) {
-  const headers = { 'X-Loup-Garou-Host': '1' };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const resp = await fetch(path, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  if (resp.status === 204) return null;
-  let data = null;
-  try { data = await resp.json(); } catch {  }
-  if (!resp.ok) {
-    const err = new Error((data && data.error) || `Erreur ${resp.status}`);
-    err.status = resp.status;
-    throw err;
+  pendingRequests += 1;
+  syncBusyFlag();
+  try {
+    const headers = { 'X-Loup-Garou-Host': '1' };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const resp = await fetch(path, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    if (resp.status === 204) return null;
+    let data = null;
+    try { data = await resp.json(); } catch {  }
+    if (!resp.ok) {
+      const err = new Error((data && data.error) || `Erreur ${resp.status}`);
+      err.status = resp.status;
+      throw err;
+    }
+    return data;
+  } finally {
+    pendingRequests -= 1;
+    syncBusyFlag();
   }
-  return data;
 }
 
 function setConn(online) {
@@ -174,6 +187,13 @@ function renderMasterButton(client, data) {
         toast(err.message);
       }
     });
+    return btn;
+  }
+
+  if (data.phase !== 'lobby' && !client.connected) {
+    btn.disabled = true;
+    btn.textContent = 'Hors ligne';
+    btn.title = 'L’écran destinataire doit être connecté pendant une partie.';
     return btn;
   }
 

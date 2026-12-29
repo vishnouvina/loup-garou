@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { GameEngine, createInitialState } from '../src/engine.js';
-import { LocalStorage } from '../src/storage.js';
+import { DEFAULT_CONFIG, LocalStorage } from '../src/storage.js';
 
 test('la migration convertit les anciens doublons en Villageois et initialise le maire', (t) => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-storage-'));
@@ -62,6 +62,17 @@ test('une sauvegarde corrompue est conservée et remplacée par un état neuf', 
   assert.equal(existsSync(`${storage.stateFile}.corrupt`), true);
   assert.equal(readFileSync(`${storage.stateFile}.corrupt`, 'utf8'), '{json-casse');
   assert.match(storage.recoveryWarning ?? '', /game\.json\.corrupt/);
+});
+
+test('une configuration corrompue est conservée et remplacée par les valeurs par défaut', (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-storage-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const storage = new LocalStorage(dataDir);
+  writeFileSync(storage.configFile, '{json-casse', { mode: 0o600 });
+  assert.deepEqual(storage.loadConfig(), DEFAULT_CONFIG);
+  assert.equal(existsSync(`${storage.configFile}.corrupt`), true);
+  assert.equal(readFileSync(`${storage.configFile}.corrupt`, 'utf8'), '{json-casse');
+  assert.match(storage.recoveryWarning ?? '', /config\.json\.corrupt/);
 });
 
 test('la migration rétablit tous les champs joueur manquants', (t) => {

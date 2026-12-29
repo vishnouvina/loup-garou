@@ -33,6 +33,7 @@ interface PendingNarrative {
 }
 
 const NIGHT_STEPS: NightStep[] = ['thief', 'cupid', 'loups', 'voyante', 'sorciere'];
+const NIGHT_ACTION_TYPES: NightAction['type'][] = ['thief', 'cupid', 'wolf', 'spy', 'seer', 'witch'];
 const STEP_TEXT: Record<NightStep, string> = {
   thief: 'Le Voleur découvre les cartes laissées sur la table.',
   cupid: 'Cupidon ajuste son arc dans le silence.',
@@ -124,7 +125,12 @@ export class GameEngine {
     if (clientId === null && this.state.phase !== 'lobby') {
       throw new GameError('Un écran maître doit rester désigné pendant la partie.', 409);
     }
-    if (clientId !== null) this.requireClient(clientId);
+    if (clientId !== null) {
+      const client = this.requireClient(clientId);
+      if (this.state.phase !== 'lobby' && !client.connected) {
+        throw new GameError('Le nouvel écran maître doit être connecté.', 409);
+      }
+    }
     this.state.masterClientId = clientId;
     this.commit();
   }
@@ -173,7 +179,6 @@ export class GameEngine {
         throw new GameError(`Trop de tentatives. Réessayez dans ${Math.ceil((lockedUntil - now) / 1000)} s.`, 429);
       }
       player.pinLockedUntil = null;
-      player.pinFailures = 0;
     }
     if (!await verifyPin(pin, player.pinSalt, player.pinHash)) {
       player.pinFailures += 1;
@@ -330,6 +335,9 @@ export class GameEngine {
   }
 
   submitNightAction(playerId: string, action: NightAction): void {
+    if (!action || typeof action !== 'object' || !NIGHT_ACTION_TYPES.includes(action.type)) {
+      throw new GameError('Type d’action nocturne invalide.');
+    }
     const night = this.requireNight();
     const player = this.requirePlayer(playerId);
     if (this.state.phase !== 'night') throw new GameError('Ce n’est pas le moment pour cette action.', 409);
@@ -407,6 +415,8 @@ export class GameEngine {
           }
           break;
         }
+        default:
+          throw new GameError('Action nocturne inconnue.');
       }
 
       night.actions[playerId] = action;
@@ -558,7 +568,7 @@ export class GameEngine {
 
   masterSkipVillageTie(): void {
     if (this.state.phase !== 'vote' || this.state.villageTieCandidateIds.length === 0) {
-      throw new GameError('Aucun égalité de village à clore.', 409);
+      throw new GameError('Aucune égalité de village à clore.', 409);
     }
     const votes = { ...this.state.votes };
     this.state.villageTieCandidateIds = [];

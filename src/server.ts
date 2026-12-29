@@ -160,17 +160,23 @@ export class GameServer {
     const route = (handler: AsyncRoute) => (req: Request, res: Response, next: NextFunction) => {
       Promise.resolve(handler(req, res)).catch(next);
     };
-    const requireClient = (req: Request, res: Response, next: NextFunction) => {
+    const authenticateClient = (req: Request, res: Response, allowQueryToken: boolean): boolean => {
       const authorization = req.header('authorization') ?? '';
-      const queryToken = typeof req.query.token === 'string' ? req.query.token : '';
+      const queryToken = allowQueryToken && typeof req.query.token === 'string' ? req.query.token : '';
       const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : queryToken;
       const client = this.state.clients.find((candidate) => candidate.token === token);
       if (!client) {
         res.status(401).json({ error: 'Session invalide. Scannez à nouveau le QR code.' });
-        return;
+        return false;
       }
       (req as AuthenticatedRequest).client = client;
-      next();
+      return true;
+    };
+    const requireClient = (req: Request, res: Response, next: NextFunction) => {
+      if (authenticateClient(req, res, false)) next();
+    };
+    const requirePhotoClient = (req: Request, res: Response, next: NextFunction) => {
+      if (authenticateClient(req, res, true)) next();
     };
     const requireMaster = (req: Request, res: Response, next: NextFunction) => {
       const client = (req as AuthenticatedRequest).client;
@@ -246,18 +252,21 @@ export class GameServer {
       const name = validateName(req.body?.name, 'Le nom du joueur');
       const photo = validatePhoto(req.body?.photo);
       const pin = req.body?.pin === undefined ? createPin() : validatePin(req.body.pin);
-      const player = await this.mutate(() => this.engine.addPlayer(name, null, pin));
-      let photoFile: string | null = null;
-      try {
-        if (photo) {
-          photoFile = this.storage.savePhoto(player.id, photo);
-          await this.mutate(() => this.engine.setPlayerPhoto(player.id, photoFile));
+      const player = await this.mutate(async () => {
+        const player = await this.engine.addPlayer(name, null, pin);
+        let photoFile: string | null = null;
+        try {
+          if (photo) {
+            photoFile = this.storage.savePhoto(player.id, photo);
+            this.engine.setPlayerPhoto(player.id, photoFile);
+          }
+          return player;
+        } catch (error) {
+          if (photoFile) this.storage.deletePhoto(photoFile);
+          this.engine.removePlayer(player.id);
+          throw error;
         }
-      } catch (error) {
-        if (photoFile) this.storage.deletePhoto(photoFile);
-        await this.mutate(() => this.engine.removePlayer(player.id));
-        throw error;
-      }
+      });
       res.status(201).json({ playerId: player.id, name: player.name, pin });
     }));
     this.app.delete('/api/players/:id', requireClient, route(async (req, res) => {
@@ -267,7 +276,7 @@ export class GameServer {
       if (photoFile) this.storage.deletePhoto(photoFile);
       res.status(204).end();
     }));
-    this.app.get('/api/players/:id/photo', requireClient, route(async (req, res) => {
+    this.app.get('/api/players/:id/photo', requirePhotoClient, route(async (req, res) => {
       const player = this.state.players.find((candidate) => candidate.id === req.params.id);
       if (!player?.photo || player.photo.startsWith('data:')) throw new GameError('Photo introuvable.', 404);
       let photo: { content: Buffer; contentType: string };
@@ -525,10 +534,9 @@ export class GameServer {
         authenticated.isAlive = true;
         client.lastSeen = new Date().toISOString();
       });
-      socket.on('message', (data) => {
+      socket.on('message', () => {
         authenticated.isAlive = true;
         client.lastSeen = new Date().toISOString();
-        if (data.toString() === 'ping') socket.send('pong');
       });
       socket.on('close', () => {
         const remaining = (this.connections.get(client.id) ?? 1) - 1;

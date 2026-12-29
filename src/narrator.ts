@@ -1,6 +1,12 @@
-import { ROLES } from './roles.js';
 import type { AppConfig, LocalStorage } from './storage.js';
 import type { NarrativeItem, Narrator, NarratorContext } from './types.js';
+
+const ATMOSPHERES = [
+  'Un silence épais enveloppe Thiercelieux.',
+  'Le vent se lève doucement sur le village.',
+  'La forêt écoute les pas de ceux qui veillent.',
+  'Une lumière fragile se pose sur les toits.',
+] as const;
 
 interface ChatResponse {
   choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string }> } }>;
@@ -119,21 +125,20 @@ export class MistralNarrator implements Narrator {
       body: JSON.stringify({
         model: config.llmModel,
         temperature: 0.65,
-        max_tokens: 180,
+        max_tokens: 8,
         messages: [
           {
             role: 'system',
             content: [
-              'Tu es le narrateur français d’une partie de Loup-Garou à Thiercelieux.',
-              'Écris 2 phrases atmosphériques, sobres et naturellement parlées, sans markdown ni émoji.',
-              'Utilise uniquement les faits fournis. N’invente aucun événement, vote, mort ou rôle.',
-              'Ne révèle jamais une information secrète et ne donne jamais de conseil stratégique.',
-              'Conserve tous les noms et résultats factuels présents dans le texte de secours.',
+              'Tu choisis une ambiance pour une narration française de Loup-Garou.',
+              'Réponds uniquement par un chiffre de 1 à 4, sans autre texte.',
+              '1 = un silence épais, 2 = le vent sur le village, 3 = la forêt qui écoute, 4 = une lumière fragile sur les toits.',
+              'Ne recopie aucun nom, rôle, vote, mort ou résultat dans ta réponse.',
             ].join(' '),
           },
           {
             role: 'user',
-            content: `Texte de secours à reformuler sans changer le sens :\n${fallback}\n\nFaits publics autorisés :\n${JSON.stringify(context)}`,
+            content: `Contexte public pour choisir l’ambiance :\n${JSON.stringify(context)}\n\nTexte factuel à ne jamais modifier ni recopier :\n${fallback}`,
           },
         ],
       }),
@@ -145,15 +150,9 @@ export class MistralNarrator implements Narrator {
     const text = typeof content === 'string'
       ? content
       : content?.map((part) => part.text ?? '').join('') ?? '';
-    const cleaned = text.replace(/[*_#>`]/g, '').replace(/\s+/g, ' ').trim().replace(/^["«\s]+|["»\s]+$/g, '');
-    if (cleaned.length < 12 || cleaned.length > 600) return fallback;
-    const allowedFacts = `${fallback} ${JSON.stringify(context)}`.toLocaleLowerCase('fr');
-    const normalized = cleaned.toLocaleLowerCase('fr');
-    const introducesRole = Object.values(ROLES).some((role) => {
-      const name = role.name.toLocaleLowerCase('fr');
-      return normalized.includes(name) && !allowedFacts.includes(name);
-    });
-    return introducesRole ? fallback : cleaned;
+    const choice = Number(text.trim());
+    if (!Number.isInteger(choice) || choice < 1 || choice > ATMOSPHERES.length) return fallback;
+    return `${ATMOSPHERES[choice - 1]} ${fallback}`;
   }
 
   private async synthesize(text: string, config: AppConfig): Promise<Buffer> {

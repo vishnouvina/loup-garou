@@ -63,13 +63,15 @@ async function copyText(value) {
 }
 
 function showPinModal(pin, name) {
+  if (activeModalClose) activeModalClose();
   const root = document.getElementById('modal-root');
   root.replaceChildren();
   const previouslyFocused = document.activeElement;
   const close = () => {
     root.replaceChildren();
     document.removeEventListener('keydown', onKeydown, true);
-    if (previouslyFocused && previouslyFocused.focus) previouslyFocused.focus();
+    if (activeModalClose === close) activeModalClose = null;
+    if (previouslyFocused && previouslyFocused.isConnected && previouslyFocused.focus) previouslyFocused.focus();
   };
   const focusables = () => [...root.querySelectorAll('button')].filter((node) => !node.disabled);
   const onKeydown = (event) => {
@@ -79,7 +81,10 @@ function showPinModal(pin, name) {
     if (!items.length) return;
     const first = items[0];
     const last = items[items.length - 1];
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    if (!items.includes(document.activeElement)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    } else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   };
   const confirm = h('button', { class: 'btn btn-primary btn-big', type: 'button', onclick: close }, 'J’ai noté le code');
@@ -99,6 +104,7 @@ function showPinModal(pin, name) {
     confirm);
   const overlay = h('div', { class: 'modal-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Code privé du profil' }, card);
   root.append(overlay);
+  activeModalClose = close;
   document.addEventListener('keydown', onKeydown, true);
   confirm.focus();
 }
@@ -108,7 +114,7 @@ const ROLE_IDS = ['chasseur', 'cupidon', 'loup', 'petite_fille', 'villageois', '
 const ROLE_META = {
   chasseur: { id: 'chasseur', name: 'Chasseur', team: 'village', description: 'Une dernière balle pour venger sa mort.', rule: 'Lorsqu’il meurt, il choisit un autre joueur et l’élimine aussitôt.', accent: '#c98b4b' },
   cupidon: { id: 'cupidon', name: 'Cupidon', team: 'village', description: 'Deux cœurs liés, un destin commun.', rule: 'Lors de la première nuit, désigne deux amoureux. Si l’un meurt, l’autre meurt aussi.', accent: '#d77c8d' },
-  loup: { id: 'loup', name: 'Simple Loup-Garou', team: 'loups', description: 'Sous la lune, la meute ne fait qu’une.', rule: 'Chaque nuit, les loups choisissent ensemble une victime. Ils gagnent à égalité numérique avec les villageois.', accent: '#b84a4a' },
+  loup: { id: 'loup', name: 'Simple Loup-Garou', team: 'loups', description: 'Sous la lune, la meute ne fait qu’une.', rule: 'Chaque nuit, les loups choisissent ensemble une victime. Ils gagnent à égalité numérique avec les villageois.', accent: '#b04343' },
   petite_fille: { id: 'petite_fille', name: 'Petite Fille', team: 'village', description: 'Un regard derrière les arbres.', rule: 'Pendant le vote des loups, peut ouvrir les yeux à tout moment pour découvrir leur cible. Aucun suspect ni mort liée à l’espionnage.', accent: '#7ca6a0' },
   villageois: { id: 'villageois', name: 'Simple Villageois', team: 'village', description: 'Le courage ordinaire des gens du village.', rule: 'Ne possède aucun pouvoir nocturne. Sa voix et son vote sont ses seules armes.', accent: '#8b9a72' },
   sorciere: { id: 'sorciere', name: 'Sorcière', team: 'village', description: 'Deux fioles, deux choix irréversibles.', rule: 'Possède une potion de guérison et une potion de poison, utilisables une seule fois chacune dans toute la partie.', accent: '#8c72ad' },
@@ -156,13 +162,16 @@ let connState = 'idle';
 let activeProfileId = null;
 let renderedLayoutKey = '';
 let renderFrame = null;
+let narrativeScroll = 0;
+let narrativeAtBottom = true;
+let activeModalClose = null;
+let sessionGeneration = 0;
 const slotSignatures = new Map();
+const actionQueues = new Map();
 
 const ui = {
   form: {},
   busy: new Set(),
-  narrativeScroll: 0,
-  narrativeAtBottom: true,
   photoData: null,
   claimFor: null,
   confirm: {},
@@ -213,6 +222,7 @@ function playerActionKey(key) {
 }
 
 async function runAction(key, fn, opts = {}) {
+  const generation = sessionGeneration;
   if (busy(key)) return null;
   if (key) ui.busy.add(key);
   syncBusyFlag();
@@ -220,19 +230,39 @@ async function runAction(key, fn, opts = {}) {
   try {
     return await run(fn, opts);
   } finally {
-    if (key) ui.busy.delete(key);
-    syncBusyFlag();
-    render();
+    if (generation === sessionGeneration) {
+      if (key) ui.busy.delete(key);
+      syncBusyFlag();
+      render();
+    }
   }
 }
 
+function runSequential(key, fn) {
+  const generation = sessionGeneration;
+  const previous = actionQueues.get(key) || Promise.resolve();
+  const next = previous.catch(() => undefined).then(() => {
+    if (generation !== sessionGeneration) return null;
+    return run(fn);
+  });
+  actionQueues.set(key, next);
+  const clean = () => {
+    if (actionQueues.get(key) === next) actionQueues.delete(key);
+  };
+  next.then(clean, clean);
+  return next;
+}
+
 async function run(fn, { refresh = true } = {}) {
+  const generation = sessionGeneration;
   try {
     const result = await fn();
+    if (generation !== sessionGeneration) return null;
     if (result && result.public && result.you) applyState(result);
     if (refresh && (!ws || ws.readyState !== WebSocket.OPEN)) refreshState();
     return result;
   } catch (err) {
+    if (generation !== sessionGeneration) return null;
     if (err.status === 401) { handleSessionExpired(); return null; }
     toast(err.message || 'Action impossible.');
     return null;
@@ -247,28 +277,45 @@ function setConn(state) {
 function connectWs() {
   if (!token) return;
   cleanupWs();
+  const generation = sessionGeneration;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  let socket;
   try {
-    ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(token)}`);
+    socket = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(token)}`);
+    ws = socket;
   } catch {
     scheduleReconnect();
     return;
   }
-  ws.onopen = () => { reconnectDelay = 1000; setConn('online'); };
-  ws.onmessage = (event) => {
-    if (event.data === 'pong') return;
+  socket.onopen = () => {
+    if (generation !== sessionGeneration || ws !== socket) return;
+    reconnectDelay = 1000;
+    setConn('online');
+  };
+  socket.onmessage = (event) => {
+    if (generation !== sessionGeneration || ws !== socket) return;
     try {
       const state = JSON.parse(event.data);
       if (state && state.public && state.you) applyState(state);
     } catch {  }
   };
-  ws.onclose = () => { setConn('offline'); scheduleReconnect(); };
-  ws.onerror = () => { try { ws.close(); } catch {  } };
+  socket.onclose = () => {
+    if (generation !== sessionGeneration || ws !== socket) return;
+    setConn('offline');
+    scheduleReconnect();
+  };
+  socket.onerror = () => {
+    if (generation !== sessionGeneration || ws !== socket) return;
+    try { socket.close(); } catch {  }
+  };
 }
 
 function cleanupWs() {
   if (ws) {
+    ws.onopen = null;
+    ws.onmessage = null;
     ws.onclose = null;
+    ws.onerror = null;
     try { ws.close(); } catch {  }
     ws = null;
   }
@@ -276,7 +323,9 @@ function cleanupWs() {
 
 function scheduleReconnect() {
   clearTimeout(reconnectTimer);
+  const generation = sessionGeneration;
   reconnectTimer = setTimeout(() => {
+    if (generation !== sessionGeneration) return;
     refreshState();
     connectWs();
   }, reconnectDelay);
@@ -285,20 +334,45 @@ function scheduleReconnect() {
 
 async function refreshState() {
   if (!token) return;
+  const generation = sessionGeneration;
   try {
     const state = await api('/api/state');
+    if (generation !== sessionGeneration) return;
     if (state && state.public && state.you) applyState(state);
   } catch (err) {
-    if (err.status === 401) handleSessionExpired();
+    if (generation === sessionGeneration && err.status === 401) handleSessionExpired();
   }
 }
 
-function handleSessionExpired() {
+function resetSession() {
+  sessionGeneration += 1;
   if (roomCode) localStorage.removeItem(`lg.token.${roomCode}`);
+  if (activeModalClose) activeModalClose();
   token = null;
   clientId = null;
   S = null;
+  activeProfileId = null;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  reconnectDelay = 1000;
   cleanupWs();
+  if (renderFrame !== null) {
+    cancelAnimationFrame(renderFrame);
+    renderFrame = null;
+  }
+  renderedLayoutKey = '';
+  slotSignatures.clear();
+  narrativeScroll = 0;
+  narrativeAtBottom = true;
+  ui.busy.clear();
+  ui.confirm = {};
+  ui.claimFor = null;
+  actionQueues.clear();
+  syncBusyFlag();
+}
+
+function handleSessionExpired() {
+  resetSession();
   setConn('idle');
   render();
   toast('Session expirée : rejoignez le salon.', 'info');
@@ -525,9 +599,9 @@ function field(label, model, attrs = {}) {
 
 function stepper(value, min, max, onChange, label) {
   return h('div', { class: 'stepper', role: 'group', 'aria-label': label },
-    h('button', { class: 'btn btn-step', type: 'button', 'aria-label': 'Diminuer', disabled: value <= min, onclick: () => onChange(value - 1) }, '−'),
+    h('button', { class: 'btn btn-step', type: 'button', 'aria-label': 'Diminuer', dataset: { focusKey: `${label}:minus` }, disabled: value <= min, onclick: () => onChange(value - 1) }, '−'),
     h('span', { class: 'stepper-value' }, String(value)),
-    h('button', { class: 'btn btn-step', type: 'button', 'aria-label': 'Augmenter', disabled: value >= max, onclick: () => onChange(value + 1) }, '+'));
+    h('button', { class: 'btn btn-step', type: 'button', 'aria-label': 'Augmenter', dataset: { focusKey: `${label}:plus` }, disabled: value >= max, onclick: () => onChange(value + 1) }, '+'));
 }
 
 function twoStepButton(label, onConfirm, opts = {}) {
@@ -537,6 +611,7 @@ function twoStepButton(label, onConfirm, opts = {}) {
     class: `btn ${opts.class || 'btn-ghost'}`,
     type: 'button',
     disabled: Boolean(opts.disabled),
+    dataset: { focusKey: opts.focusKey || key },
     'aria-live': 'polite',
     onclick: async () => {
       if (!armed) {
@@ -595,6 +670,9 @@ function captureFocus() {
     try { start = el.selectionStart; end = el.selectionEnd; } catch {  }
     return { kind: 'model', key: el.dataset.model, start, end };
   }
+  if (el.dataset && el.dataset.focusKey) {
+    return { kind: 'key', key: el.dataset.focusKey };
+  }
   if (el.matches('button, a[href], select')) {
     return { kind: 'label', key: focusLabel(el) };
   }
@@ -603,8 +681,15 @@ function captureFocus() {
 
 function restoreFocus(focus) {
   if (!focus) return;
+  const main = document.getElementById('main');
+  if (!main) return;
+  if (focus.kind === 'key') {
+    const el = [...main.querySelectorAll('[data-focus-key]')].find((candidate) => candidate.dataset.focusKey === focus.key);
+    if (el) el.focus();
+    return;
+  }
   if (focus.kind === 'model') {
-    const el = document.querySelector(`[data-model="${CSS.escape(focus.key)}"]`);
+    const el = [...main.querySelectorAll('[data-model]')].find((candidate) => candidate.dataset.model === focus.key);
     if (!el) return;
     el.focus();
     if (focus.start !== null && focus.start !== undefined) {
@@ -612,8 +697,6 @@ function restoreFocus(focus) {
     }
     return;
   }
-  const main = document.getElementById('main');
-  if (!main) return;
   for (const el of main.querySelectorAll('button, a[href], select')) {
     if (focusLabel(el) === focus.key) { el.focus(); return; }
   }
@@ -676,6 +759,10 @@ function render() {
   if (!layout) return;
   const colA = layout.children[0];
   const colB = layout.children[1];
+  if (S.you.isMaster && ui.form.transferTo) {
+    const target = pub.clients.find((client) => client.id === ui.form.transferTo);
+    if (!target || target.isMaster || (pub.phase !== 'lobby' && !target.connected)) ui.form.transferTo = '';
+  }
   const uiKey = signature([ui, rolesMeta]);
   const youKey = signature(S.you);
   if (pub.phase === 'lobby') {
@@ -720,7 +807,7 @@ function renderTopbar() {
 
 function renderJoinCard() {
   const card = h('section', { class: 'card join-card' },
-    h('h1', { class: 'join-title' }, 'Loup-Garou'),
+    h('h2', { class: 'join-title' }, 'Loup-Garou'),
     h('p', { class: 'join-sub' }, 'Le village de Thiercelieux vous attend.'));
   if (!roomCode) {
     card.append(field('Code du salon (sur la console Mac)', 'joinRoom', {
@@ -731,10 +818,12 @@ function renderJoinCard() {
     card.append(h('button', {
       class: 'btn btn-ghost', type: 'button', disabled: busy('join'),
       onclick: () => {
+        resetSession();
         roomCode = '';
         ui.form.joinRoom = '';
         ui.form.joinName = '';
         history.replaceState(null, '', location.pathname);
+        setConn('idle');
         render();
       },
     }, 'Changer de salon'));
@@ -792,7 +881,7 @@ function renderVillageCard() {
   card.append(h('div', { class: 'stepper-row' },
     h('span', {}, 'Joueurs attendus'),
     stepper(pub.expectedPlayers, 6, 18,
-      (v) => run(() => api('/api/lobby/expected-players', { method: 'PUT', body: { count: v } })),
+      (v) => runSequential('expectedPlayers', () => api('/api/lobby/expected-players', { method: 'PUT', body: { count: v } })),
       'Nombre de joueurs attendus')));
   card.append(h('p', { class: 'note' },
     `${pub.players.length} profil(s) créé(s) · Paquet : ${pub.deckSize} cartes · ${pub.extraCardCount} carte(s) écartée(s)`));
@@ -867,18 +956,18 @@ function renderProfileItem(p) {
   const actions = h('div', { class: 'profile-actions' });
   if (you.playerId === p.id) {
     actions.append(h('button', {
-      class: 'btn btn-ghost', type: 'button', disabled: busy('unclaim'),
+      class: 'btn btn-ghost', type: 'button', disabled: busy('unclaim'), dataset: { focusKey: `profile.${p.id}.unclaim` },
       onclick: () => runAction('unclaim', () => api(`/api/players/${encodeURIComponent(p.id)}/unclaim`, { method: 'POST' })),
     }, 'Se désassocier'));
   } else if (!p.claimed) {
     actions.append(h('button', {
-      class: 'btn', type: 'button',
+      class: 'btn', type: 'button', dataset: { focusKey: `profile.${p.id}.claim-toggle` },
       onclick: () => { ui.claimFor = ui.claimFor === p.id ? null : p.id; render(); },
     }, 'Revendiquer'));
   }
   if (you.isMaster) {
     actions.append(h('button', {
-      class: 'btn btn-ghost', type: 'button', disabled: busy(`resetPin.${p.id}`),
+      class: 'btn btn-ghost', type: 'button', disabled: busy(`resetPin.${p.id}`), dataset: { focusKey: `profile.${p.id}.reset-pin` },
       onclick: async () => {
         const result = await runAction(`resetPin.${p.id}`, () => api(`/api/players/${encodeURIComponent(p.id)}/reset-pin`, { method: 'POST' }));
         if (result && result.pin) showPinModal(result.pin, p.name);
@@ -890,7 +979,7 @@ function renderProfileItem(p) {
   }));
   item.append(actions);
   if (ui.claimFor === p.id) {
-    const pinModel = 'claimPin';
+    const pinModel = `claimPin.${p.id}`;
     item.append(h('div', { class: 'pin-form' },
       h('input', {
         class: 'input', type: 'password', inputmode: 'numeric', maxlength: 4,
@@ -898,7 +987,7 @@ function renderProfileItem(p) {
         dataset: { model: pinModel }, value: ui.form[pinModel] || '',
       }),
       h('button', {
-        class: 'btn btn-primary', type: 'button',
+        class: 'btn btn-primary', type: 'button', dataset: { focusKey: `profile.${p.id}.claim-submit` },
         onclick: async () => {
           const pin = (ui.form[pinModel] || '').trim();
           if (!/^\d{4}$/.test(pin)) { toast('Le code privé contient exactement 4 chiffres.'); return; }
@@ -967,7 +1056,7 @@ function renderRolesCard() {
       h('p', { class: 'role-desc' }, meta.description),
       h('div', { class: 'role-stepper' },
         stepper(count, 0, id === 'loup' || id === 'villageois' ? 18 : 1,
-          (v) => run(() => api(`/api/lobby/roles/${encodeURIComponent(id)}`, { method: 'PUT', body: { count: v } })),
+          (v) => runSequential(`role.${id}`, () => api(`/api/lobby/roles/${encodeURIComponent(id)}`, { method: 'PUT', body: { count: v } })),
           `Nombre de cartes ${meta.name}`)));
     grid.append(roleCard);
   }
@@ -982,7 +1071,10 @@ function renderOptionsCard() {
     h('input', {
       type: 'checkbox',
       checked: Boolean(pub.settings[key]),
-      onchange: (event) => run(() => api('/api/lobby/settings', { method: 'PUT', body: { [key]: event.target.checked } })),
+      onchange: (event) => {
+        const checked = event.target.checked;
+        runSequential(`setting.${key}`, () => api('/api/lobby/settings', { method: 'PUT', body: { [key]: checked } }));
+      },
     }),
     h('span', {}, h('strong', {}, label), h('br'), h('span', { class: 'note' }, hint)));
   card.append(
@@ -1504,13 +1596,15 @@ function renderNarrativeCard() {
   const items = S.public.narrative || [];
   const card = h('section', { class: 'card narrative-card' }, h('h2', {}, 'Chronique du village'));
   if (!items.length) {
+    narrativeScroll = 0;
+    narrativeAtBottom = true;
     card.append(emptyState('La chronique s’écrira au fil de la partie.'));
     return card;
   }
   const list = h('ol', { class: 'narrative-list' });
   list.addEventListener('scroll', () => {
-    ui.narrativeScroll = list.scrollTop;
-    ui.narrativeAtBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+    narrativeScroll = list.scrollTop;
+    narrativeAtBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   });
   for (const item of items) {
     list.append(h('li', { class: 'narrative-item' },
@@ -1522,7 +1616,7 @@ function renderNarrativeCard() {
   }
   card.append(list);
   requestAnimationFrame(() => {
-    list.scrollTop = ui.narrativeAtBottom ? list.scrollHeight : ui.narrativeScroll;
+    list.scrollTop = narrativeAtBottom ? list.scrollHeight : narrativeScroll;
   });
   return card;
 }
@@ -1687,13 +1781,17 @@ function renderMasterPanel() {
   }
 
   card.append(h('h3', {}, 'Transmission & réinitialisation'));
-  const select = h('select', { class: 'input', 'aria-label': 'Écran destinataire du rôle de maître' },
+  const select = h('select', { class: 'input', 'aria-label': 'Écran destinataire du rôle de maître', dataset: { focusKey: 'master.transfer-target' } },
     h('option', { value: '' }, '— Choisir un écran —'));
   for (const c of pub.clients) {
-    select.append(h('option', { value: c.id }, `${c.name}${c.connected ? '' : ' (hors ligne)'}${c.isMaster ? ' (maître actuel)' : ''}`));
+    if (c.isMaster || (pub.phase !== 'lobby' && !c.connected)) continue;
+    select.append(h('option', { value: c.id }, `${c.name}${c.connected ? '' : ' (hors ligne)'}`));
   }
   select.value = ui.form.transferTo || '';
-  select.addEventListener('change', () => { ui.form.transferTo = select.value; });
+  select.addEventListener('change', () => {
+    ui.form.transferTo = select.value;
+    render();
+  });
   card.append(h('div', { class: 'btn-row' },
     select,
     h('button', {

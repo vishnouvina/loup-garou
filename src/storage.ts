@@ -107,9 +107,9 @@ export class LocalStorage {
         renameSync(this.stateFile, backup);
         backedUp = true;
       } catch {}
-      this.recoveryWarning = backedUp
+      this.warnRecovery(backedUp
         ? 'La sauvegarde était illisible. Elle est conservée dans game.json.corrupt et une nouvelle partie a été créée.'
-        : 'La sauvegarde était illisible et sa copie de secours a échoué. Une nouvelle partie a été créée.';
+        : 'La sauvegarde était illisible et sa copie de secours a échoué. Une nouvelle partie a été créée.');
       return createInitialState();
     }
     let photosMigrated = false;
@@ -120,12 +120,12 @@ export class LocalStorage {
         photosMigrated = true;
       } catch {
         player.photo = null;
-        this.recoveryWarning = 'Certaines photos étaient invalides et ont été retirées lors de la migration.';
+        this.warnRecovery('Certaines photos étaient invalides et ont été retirées lors de la migration.');
       }
     }
     if (photosMigrated) {
       try { this.saveState(state); } catch {
-        this.recoveryWarning = 'Les photos ont été migrées, mais la sauvegarde de l’état n’a pas pu être réécrite.';
+        this.warnRecovery('Les photos ont été migrées, mais la sauvegarde de l’état n’a pas pu être réécrite.');
       }
     }
     return state;
@@ -138,13 +138,27 @@ export class LocalStorage {
 
   loadConfig(): AppConfig {
     if (!existsSync(this.configFile)) return { ...DEFAULT_CONFIG };
-    const parsed = JSON.parse(readFileSync(this.configFile, 'utf8')) as Partial<AppConfig>;
-    return {
-      apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
-      llmModel: typeof parsed.llmModel === 'string' ? parsed.llmModel : DEFAULT_CONFIG.llmModel,
-      ttsModel: typeof parsed.ttsModel === 'string' ? parsed.ttsModel : DEFAULT_CONFIG.ttsModel,
-      ttsVoiceId: typeof parsed.ttsVoiceId === 'string' ? parsed.ttsVoiceId : DEFAULT_CONFIG.ttsVoiceId,
-    };
+    try {
+      const parsed = JSON.parse(readFileSync(this.configFile, 'utf8')) as Partial<AppConfig>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Configuration invalide.');
+      return {
+        apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
+        llmModel: typeof parsed.llmModel === 'string' ? parsed.llmModel : DEFAULT_CONFIG.llmModel,
+        ttsModel: typeof parsed.ttsModel === 'string' ? parsed.ttsModel : DEFAULT_CONFIG.ttsModel,
+        ttsVoiceId: typeof parsed.ttsVoiceId === 'string' ? parsed.ttsVoiceId : DEFAULT_CONFIG.ttsVoiceId,
+      };
+    } catch {
+      const backup = `${this.configFile}.corrupt`;
+      let backedUp = false;
+      try {
+        renameSync(this.configFile, backup);
+        backedUp = true;
+      } catch {}
+      this.warnRecovery(backedUp
+        ? 'La configuration était illisible. Elle est conservée dans config.json.corrupt et les valeurs par défaut ont été restaurées.'
+        : 'La configuration était illisible et sa copie de secours a échoué. Les valeurs par défaut ont été restaurées.');
+      return { ...DEFAULT_CONFIG };
+    }
   }
 
   saveConfig(config: AppConfig): void {
@@ -196,6 +210,10 @@ export class LocalStorage {
       if (!file.endsWith('.mp3') || keep.has(file)) continue;
       try { unlinkSync(path.join(this.audioDir, file)); } catch {}
     }
+  }
+
+  private warnRecovery(message: string): void {
+    this.recoveryWarning = this.recoveryWarning ? `${this.recoveryWarning} ${message}` : message;
   }
 
   private atomicWrite(filePath: string, content: string | Buffer): void {
