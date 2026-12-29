@@ -8,9 +8,10 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <h1 class="sr-only">Loup-Garou de Thiercelieux — table de jeu</h1>
   <header id="topbar" class="topbar"></header>
-  <main id="main" class="main"></main>
-  <div id="toasts" class="toasts" aria-live="assertive"></div>
+  <main id="main" class="main" aria-busy="false"></main>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
   <div id="modal-root"></div>
   <noscript><p class="noscript">Cette interface nécessite JavaScript.</p></noscript>
   <script src="/app.js" defer></script>
