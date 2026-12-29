@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInitialState } from './engine.js';
 import { DEFAULT_ROLE_COUNTS, normalizeRoleCounts } from './roles.js';
@@ -34,14 +34,40 @@ function migrateState(state: GameState): GameState {
       return counts;
     }, {});
   }
-  for (const player of state.players) player.spyObservations ??= [];
-  for (const client of state.clients) client.lastSeen ??= client.createdAt ?? new Date().toISOString();
+  for (const player of state.players) {
+    player.photo ??= null;
+    player.pinSalt ??= '';
+    player.pinHash ??= '';
+    player.pinFailures ??= 0;
+    player.pinLockedUntil ??= null;
+    player.roleId ??= null;
+    player.originalRoleId ??= null;
+    player.alive ??= true;
+    player.lovers ??= [];
+    const potions = player.potions as Partial<GameState['players'][number]['potions']> | undefined;
+    player.potions = { heal: potions?.heal ?? true, poison: potions?.poison ?? true };
+    player.hasShot ??= false;
+    player.spyObservations ??= [];
+    player.privateNotes ??= [];
+    player.createdAt ??= new Date().toISOString();
+  }
+  for (const client of state.clients) {
+    client.playerId ??= null;
+    client.connected ??= false;
+    client.lastSeen ??= client.createdAt ?? new Date().toISOString();
+    client.createdAt ??= client.lastSeen;
+  }
+  state.votes ??= {};
+  state.night ??= null;
+  state.narrative ??= [];
+  state.pendingHunters ??= [];
+  state.lastNightDeadIds ??= [];
   state.villageTieCandidateIds ??= [];
   if (state.lastVoteResult) {
     state.lastVoteResult.tieBrokenByMayor ??= false;
     state.lastVoteResult.global ??= false;
   }
-  const settings = state.settings as Partial<GameState['settings']>;
+  const settings = (state.settings ?? {}) as Partial<GameState['settings']>;
   state.settings = {
     revealRoleOnDeath: settings.revealRoleOnDeath ?? true,
     sharedScreenMode: settings.sharedScreenMode ?? false,
@@ -53,25 +79,61 @@ export class LocalStorage {
   readonly stateFile: string;
   readonly configFile: string;
   readonly audioDir: string;
+  readonly photoDir: string;
+  recoveryWarning: string | null = null;
 
   constructor(readonly dataDir: string) {
     this.stateFile = path.join(dataDir, 'game.json');
     this.configFile = path.join(dataDir, 'config.json');
     this.audioDir = path.join(dataDir, 'audio');
+    this.photoDir = path.join(dataDir, 'photos');
     mkdirSync(this.audioDir, { recursive: true, mode: 0o700 });
+    mkdirSync(this.photoDir, { recursive: true, mode: 0o700 });
   }
 
   loadState(): GameState {
     if (!existsSync(this.stateFile)) return createInitialState();
-    const parsed = JSON.parse(readFileSync(this.stateFile, 'utf8')) as GameState;
-    if (parsed.version !== 1 || !Array.isArray(parsed.players) || !Array.isArray(parsed.clients)) {
-      throw new Error('Le fichier de partie local est invalide.');
+    let state: GameState;
+    try {
+      const parsed = JSON.parse(readFileSync(this.stateFile, 'utf8')) as GameState;
+      if (parsed.version !== 1 || !Array.isArray(parsed.players) || !Array.isArray(parsed.clients)) {
+        throw new Error('Le fichier de partie local est invalide.');
+      }
+      state = migrateState(parsed);
+    } catch {
+      const backup = `${this.stateFile}.corrupt`;
+      let backedUp = false;
+      try {
+        renameSync(this.stateFile, backup);
+        backedUp = true;
+      } catch {}
+      this.recoveryWarning = backedUp
+        ? 'La sauvegarde était illisible. Elle est conservée dans game.json.corrupt et une nouvelle partie a été créée.'
+        : 'La sauvegarde était illisible et sa copie de secours a échoué. Une nouvelle partie a été créée.';
+      return createInitialState();
     }
-    return migrateState(parsed);
+    let photosMigrated = false;
+    for (const player of state.players) {
+      if (!player.photo?.startsWith('data:image/')) continue;
+      try {
+        player.photo = this.savePhoto(player.id, player.photo);
+        photosMigrated = true;
+      } catch {
+        player.photo = null;
+        this.recoveryWarning = 'Certaines photos étaient invalides et ont été retirées lors de la migration.';
+      }
+    }
+    if (photosMigrated) {
+      try { this.saveState(state); } catch {
+        this.recoveryWarning = 'Les photos ont été migrées, mais la sauvegarde de l’état n’a pas pu être réécrite.';
+      }
+    }
+    return state;
   }
 
   saveState(state: GameState): void {
     this.atomicWrite(this.stateFile, JSON.stringify(state, null, 2));
+    this.pruneAudio(state);
   }
 
   loadConfig(): AppConfig {
@@ -89,6 +151,32 @@ export class LocalStorage {
     this.atomicWrite(this.configFile, JSON.stringify(config, null, 2));
   }
 
+  savePhoto(playerId: string, dataUrl: string): string {
+    if (!/^[a-f0-9]{32}$/.test(playerId)) throw new Error('Identifiant de profil invalide.');
+    const match = /^data:image\/(jpeg|png|webp);base64,([a-z0-9+/=\s]+)$/i.exec(dataUrl);
+    if (!match) throw new Error('Photo invalide.');
+    const extension = match[1]!.toLowerCase() === 'jpeg' ? 'jpg' : match[1]!.toLowerCase();
+    const content = Buffer.from(match[2]!.replace(/\s/g, ''), 'base64');
+    if (content.length === 0 || content.length > 400_000) throw new Error('Photo invalide.');
+    const filename = `${playerId}.${extension}`;
+    this.atomicWrite(path.join(this.photoDir, filename), content);
+    return filename;
+  }
+
+  readPhoto(playerId: string, filename: string): { content: Buffer; contentType: string } {
+    if (!/^[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(filename) || !filename.startsWith(`${playerId}.`)) {
+      throw new Error('Photo invalide.');
+    }
+    const extension = filename.split('.').at(-1);
+    const contentType = extension === 'jpg' ? 'image/jpeg' : `image/${extension}`;
+    return { content: readFileSync(path.join(this.photoDir, filename)), contentType };
+  }
+
+  deletePhoto(filename: string): void {
+    if (!/^[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(filename)) return;
+    try { unlinkSync(path.join(this.photoDir, filename)); } catch {}
+  }
+
   saveAudio(id: string, audio: Buffer): string {
     this.assertAudioId(id);
     const filename = `${id}.mp3`;
@@ -100,6 +188,14 @@ export class LocalStorage {
     this.assertAudioId(filename.replace(/\.mp3$/, ''));
     if (!/^[a-f0-9]+\.mp3$/.test(filename)) throw new Error('Fichier audio invalide.');
     return readFileSync(path.join(this.audioDir, filename));
+  }
+
+  private pruneAudio(state: GameState): void {
+    const keep = new Set(state.narrative.map((item) => item.audioFile).filter((file): file is string => Boolean(file)));
+    for (const file of readdirSync(this.audioDir)) {
+      if (!file.endsWith('.mp3') || keep.has(file)) continue;
+      try { unlinkSync(path.join(this.audioDir, file)); } catch {}
+    }
   }
 
   private atomicWrite(filePath: string, content: string | Buffer): void {

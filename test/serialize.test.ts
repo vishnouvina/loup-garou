@@ -3,14 +3,14 @@ import test from 'node:test';
 import { GameEngine, createInitialState } from '../src/engine.js';
 import { serializeForClient, serializePublic } from '../src/serialize.js';
 
-test('la sérialisation sépare rôles, tokens et audio du maître', () => {
+test('la sérialisation sépare rôles, tokens et audio du maître', async () => {
   const state = createInitialState('TEST');
   const engine = new GameEngine(state);
   const master = engine.addClient('Maître');
   const other = engine.addClient('Autre');
-  const first = engine.addPlayer('Alice', null, '1234');
-  const second = engine.addPlayer('Bob', null, '1234');
-  engine.claimPlayer(master.id, first.id, '1234');
+  const first = await engine.addPlayer('Alice', null, '1234');
+  const second = await engine.addPlayer('Bob', null, '1234');
+  await engine.claimPlayer(master.id, first.id, '1234');
   engine.setMaster(master.id);
   first.roleId = 'loup';
   first.originalRoleId = 'loup';
@@ -59,19 +59,19 @@ test('la sérialisation sépare rôles, tokens et audio du maître', () => {
   assert.equal(hiddenOther.you.hunterPending, false);
 });
 
-test('la nuit, la meute et les bulletins restent cachés pendant l’élection du maire', () => {
+test('la nuit, la meute et les bulletins restent cachés pendant l’élection du maire', async () => {
   const state = createInitialState('TEST');
   const engine = new GameEngine(state);
   state.expectedPlayers = 6;
   state.settings.sharedScreenMode = true;
   state.roleCounts = { chasseur: 0, cupidon: 0, loup: 2, petite_fille: 0, villageois: 4, sorciere: 0, voleur: 0, voyante: 0 };
-  for (let index = 0; index < 6; index += 1) engine.addPlayer(`Joueur ${index}`, null, '1234');
+  for (let index = 0; index < 6; index += 1) await engine.addPlayer(`Joueur ${index}`, null, '1234');
   const client = engine.addClient('Écran loup');
   engine.startGame();
 
   const wolves = state.players.filter((player) => player.roleId === 'loup');
   assert.equal(wolves.length, 2);
-  engine.claimPlayer(client.id, wolves[0]!.id, '1234');
+  await engine.claimPlayer(client.id, wolves[0]!.id, '1234');
   let privateState = serializeForClient(state, client, engine);
   assert.deepEqual(privateState.you.wolfAllyIds, []);
   let publicState = serializePublic(state);

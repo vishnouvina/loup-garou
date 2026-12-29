@@ -49,6 +49,8 @@ export interface Player {
   photo: string | null;
   pinSalt: string;
   pinHash: string;
+  pinFailures: number;
+  pinLockedUntil: string | null;
   roleId: RoleId | null;
   originalRoleId: RoleId | null;
   alive: boolean;
@@ -117,7 +119,7 @@ export interface NarrativeItem {
   phase: Phase;
   text: string;
   createdAt: string;
-  audioStatus: 'pending' | 'ready' | 'error' | 'disabled';
+  audioStatus: 'pending' | 'ready' | 'error' | 'disabled' | 'stale';
   audioFile: string | null;
   playedBy: string[];
 }
@@ -233,7 +235,6 @@ export interface PlayerPrivateView {
   notes: PrivateNote[];
   extraCards: RoleDefinition[];
   wolfVotes: WolfVoteView[];
-  spyTargetId: string | null;
   spyEnabled: boolean;
   spyObservations: SpyObservation[];
   witchVictimIds: string[];

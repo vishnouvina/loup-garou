@@ -30,7 +30,7 @@ export function serializePublic(state: GameState): PublicState {
     players: state.players.map((player) => ({
       id: player.id,
       name: player.name,
-      photo: player.photo,
+      photo: player.photo ? `/api/players/${player.id}/photo` : null,
       alive: player.alive,
       connected: state.clients.some((client) => client.playerId === player.id && client.connected),
       claimed: state.clients.some((client) => client.playerId === player.id),
@@ -89,7 +89,6 @@ function emptyPrivateView(): PlayerPrivateView {
     notes: [],
     extraCards: [],
     wolfVotes: [],
-    spyTargetId: null,
     spyEnabled: false,
     spyObservations: [],
     witchVictimIds: [],
@@ -132,7 +131,6 @@ function serializePlayerPrivate(state: GameState, player: Player | null, engine:
     notes: player.privateNotes.map((note) => ({ ...note })),
     extraCards: engine.getExtraCards(player.id),
     wolfVotes: canSeePack && night?.step === 'loups' ? engine.getWolfVotes() : [],
-    spyTargetId: isSpying ? night?.wolfTargetId ?? null : null,
     spyEnabled: isSpying,
     spyObservations: player.spyObservations.map((observation) => ({ ...observation })),
     witchVictimIds: player.roleId === 'sorciere' && night?.step === 'sorciere' ? engine.getWitchVictimIds() : [],
@@ -159,7 +157,7 @@ export function serializeForClient(state: GameState, client: Client, engine: Gam
     wolfTieTargets: isMaster ? engine.getWolfTieTargets() : [],
     audioQueue: isMaster
       ? state.narrative
-          .filter((item) => !item.playedBy.includes(client.id))
+          .filter((item) => !item.playedBy.includes(client.id) && item.audioStatus !== 'stale')
           .slice(-12)
           .map((item) => {
             const hidden = !state.settings.revealRoleOnDeath && item.phase === 'hunter';

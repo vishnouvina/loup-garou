@@ -37,6 +37,8 @@ export class GameServer {
   private readonly connections = new Map<string, number>();
   private mutationQueue: Promise<void> = Promise.resolve();
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  private qrCache: { joinUrl: string; dataUrl: string } | null = null;
+  private sessionAttempts = new Map<string, { count: number; resetAt: number }>();
   private port = 3000;
 
   constructor(options: GameServerOptions = {}) {
@@ -55,6 +57,7 @@ export class GameServer {
     this.narrator = options.narratorFactory?.(() => this.changed())
       ?? new MistralNarrator(() => this.config, this.storage, () => this.changed());
     const restoredState = this.storage.loadState();
+    restoredState.clients = restoredState.clients.filter((client) => client.playerId || client.connected);
     for (const client of restoredState.clients) client.connected = false;
     for (const item of restoredState.narrative) {
       if (item.audioStatus === 'pending') item.audioStatus = 'error';
@@ -129,7 +132,13 @@ export class GameServer {
     }
   }
 
-  private mutate<T>(operation: () => T): Promise<T> {
+  private closeClientSockets(clientId: string): void {
+    for (const socket of this.webSocketServer.clients) {
+      if ((socket as WebSocket & { clientId?: string }).clientId === clientId) socket.terminate();
+    }
+  }
+
+  private mutate<T>(operation: () => T | Promise<T>): Promise<T> {
     const result = this.mutationQueue.then(operation, operation);
     this.mutationQueue = result.then(() => undefined, () => undefined);
     return result;
@@ -153,7 +162,8 @@ export class GameServer {
     };
     const requireClient = (req: Request, res: Response, next: NextFunction) => {
       const authorization = req.header('authorization') ?? '';
-      const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+      const queryToken = typeof req.query.token === 'string' ? req.query.token : '';
+      const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : queryToken;
       const client = this.state.clients.find((candidate) => candidate.token === token);
       if (!client) {
         res.status(401).json({ error: 'Session invalide. Scannez à nouveau le QR code.' });
@@ -198,11 +208,30 @@ export class GameServer {
     this.app.get('/api/roles', (_req, res) => res.json({ roles: roleList() }));
 
     this.app.post('/api/session', route(async (req, res) => {
+      const key = req.socket.remoteAddress ?? 'unknown';
+      const now = Date.now();
+      const current = this.sessionAttempts.get(key);
+      const attempt = current && current.resetAt > now ? current : { count: 0, resetAt: now + 60_000 };
+      if (attempt.count >= 30) throw new GameError('Trop de tentatives de jointure. Réessayez dans une minute.', 429);
+      attempt.count += 1;
+      this.sessionAttempts.set(key, attempt);
       const roomCode = typeof req.body?.roomCode === 'string' ? req.body.roomCode.trim().toUpperCase() : '';
       if (roomCode !== this.state.roomCode) throw new GameError('Code de salon incorrect.', 403);
       const name = validateName(req.body?.name, "Le nom de l’écran");
       const client = await this.mutate(() => this.engine.addClient(name));
       res.status(201).json({ token: client.token, clientId: client.id, state: serializeForClient(this.state, client, this.engine) });
+    }));
+
+    this.app.delete('/api/session', requireClient, route(async (req, res) => {
+      const client = clientOf(req);
+      const targetId = req.body?.clientId === undefined ? client.id : req.body?.clientId;
+      if (typeof targetId !== 'string') throw new GameError('Écran invalide.', 400);
+      if (targetId !== client.id && this.state.masterClientId !== client.id) {
+        throw new GameError('Seul l’écran maître peut supprimer un autre écran.', 403);
+      }
+      await this.mutate(() => this.engine.removeClient(targetId));
+      res.status(204).end();
+      this.closeClientSockets(targetId);
     }));
 
     this.app.get('/api/state', requireClient, route(async (req, res) => sendState(res, clientOf(req))));
@@ -217,12 +246,44 @@ export class GameServer {
       const name = validateName(req.body?.name, 'Le nom du joueur');
       const photo = validatePhoto(req.body?.photo);
       const pin = req.body?.pin === undefined ? createPin() : validatePin(req.body.pin);
-      const player = await this.mutate(() => this.engine.addPlayer(name, photo, pin));
+      const player = await this.mutate(() => this.engine.addPlayer(name, null, pin));
+      let photoFile: string | null = null;
+      try {
+        if (photo) {
+          photoFile = this.storage.savePhoto(player.id, photo);
+          await this.mutate(() => this.engine.setPlayerPhoto(player.id, photoFile));
+        }
+      } catch (error) {
+        if (photoFile) this.storage.deletePhoto(photoFile);
+        await this.mutate(() => this.engine.removePlayer(player.id));
+        throw error;
+      }
       res.status(201).json({ playerId: player.id, name: player.name, pin });
     }));
     this.app.delete('/api/players/:id', requireClient, route(async (req, res) => {
+      const player = this.state.players.find((candidate) => candidate.id === req.params.id);
+      const photoFile = player?.photo && !player.photo.startsWith('data:') ? player.photo : null;
       await this.mutate(() => this.engine.removePlayer(req.params.id as string));
+      if (photoFile) this.storage.deletePhoto(photoFile);
       res.status(204).end();
+    }));
+    this.app.get('/api/players/:id/photo', requireClient, route(async (req, res) => {
+      const player = this.state.players.find((candidate) => candidate.id === req.params.id);
+      if (!player?.photo || player.photo.startsWith('data:')) throw new GameError('Photo introuvable.', 404);
+      let photo: { content: Buffer; contentType: string };
+      try {
+        photo = this.storage.readPhoto(player.id, player.photo);
+      } catch {
+        throw new GameError('Photo introuvable.', 404);
+      }
+      const etag = `"${player.photo}"`;
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.setHeader('ETag', etag);
+      if (req.header('if-none-match') === etag) {
+        res.status(304).end();
+        return;
+      }
+      res.type(photo.contentType).send(photo.content);
     }));
     this.app.post('/api/players/:id/claim', requireClient, route(async (req, res) => {
       const client = clientOf(req);
@@ -232,6 +293,7 @@ export class GameServer {
     }));
     this.app.post('/api/players/:id/unclaim', requireClient, route(async (req, res) => {
       const client = clientOf(req);
+      if (client.playerId !== req.params.id) throw new GameError('Ce profil n’est pas associé à cet écran.', 403);
       await this.mutate(() => this.engine.unclaimPlayer(client.id));
       sendState(res, client);
     }));
@@ -336,7 +398,7 @@ export class GameServer {
 
     this.app.get('/api/narration/:id/audio', requireClient, requireMaster, route(async (req, res) => {
       const item = this.state.narrative.find((candidate) => candidate.id === req.params.id);
-      if (!item?.audioFile || (!this.state.settings.revealRoleOnDeath && item.phase === 'hunter')) {
+      if (!item?.audioFile || item.audioStatus === 'stale' || (!this.state.settings.revealRoleOnDeath && item.phase === 'hunter')) {
         throw new GameError('Audio introuvable.', 404);
       }
       const audio = this.storage.readAudio(item.audioFile);
@@ -354,11 +416,15 @@ export class GameServer {
     });
     this.app.get('/api/host/status', requireLoopback, route(async (_req, res) => {
       const joinUrl = `${this.lanUrl}/?room=${this.state.roomCode}`;
-      const qrDataUrl = await QRCode.toDataURL(joinUrl, {
-        width: 512,
-        margin: 2,
-        color: { dark: '#14251f', light: '#f3eedf' },
-      });
+      let qrDataUrl = this.qrCache?.joinUrl === joinUrl ? this.qrCache.dataUrl : null;
+      if (!qrDataUrl) {
+        qrDataUrl = await QRCode.toDataURL(joinUrl, {
+          width: 512,
+          margin: 2,
+          color: { dark: '#14251f', light: '#f3eedf' },
+        });
+        this.qrCache = { joinUrl, dataUrl: qrDataUrl };
+      }
       const publicState = serializePublic(this.state);
       res.json({
         joinUrl,
@@ -373,6 +439,7 @@ export class GameServer {
         ttsModel: this.config.ttsModel,
         ttsVoiceId: this.config.ttsVoiceId,
         narratorError: this.narrator.status.lastError,
+        recoveryWarning: this.storage.recoveryWarning,
       });
     }));
     this.app.post('/api/host/settings', requireLoopback, route(async (req, res) => {
@@ -397,6 +464,13 @@ export class GameServer {
       if (clientId !== null && typeof clientId !== 'string') throw new GameError('Écran invalide.');
       await this.mutate(() => this.engine.setMaster(clientId));
       res.status(204).end();
+    }));
+    this.app.delete('/api/host/session', requireLoopback, route(async (req, res) => {
+      const clientId = req.body?.clientId;
+      if (typeof clientId !== 'string') throw new GameError('Écran invalide.', 400);
+      await this.mutate(() => this.engine.removeClient(clientId));
+      res.status(204).end();
+      this.closeClientSockets(clientId);
     }));
     this.app.post('/api/host/restart', requireLoopback, route(async (_req, res) => {
       await this.mutate(() => this.engine.restart());
@@ -445,6 +519,10 @@ export class GameServer {
       this.connections.set(client.id, (this.connections.get(client.id) ?? 0) + 1);
       if (!client.connected) this.engine.setClientConnected(client.id, true);
       socket.send(JSON.stringify(serializeForClient(this.state, client, this.engine)));
+      socket.on('pong', () => {
+        authenticated.isAlive = true;
+        client.lastSeen = new Date().toISOString();
+      });
       socket.on('message', (data) => {
         authenticated.isAlive = true;
         client.lastSeen = new Date().toISOString();
@@ -454,7 +532,9 @@ export class GameServer {
         const remaining = (this.connections.get(client.id) ?? 1) - 1;
         if (remaining <= 0) {
           this.connections.delete(client.id);
-          this.engine.setClientConnected(client.id, false);
+          if (this.state.clients.some((candidate) => candidate.id === client.id)) {
+            this.engine.setClientConnected(client.id, false);
+          }
         } else {
           this.connections.set(client.id, remaining);
         }
@@ -469,6 +549,7 @@ export class GameServer {
           continue;
         }
         authenticated.isAlive = false;
+        socket.ping();
       }
     }, this.options.heartbeatIntervalMs ?? 30_000);
     this.heartbeatTimer.unref();

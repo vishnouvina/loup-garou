@@ -7,14 +7,15 @@ Une adaptation locale et non officielle du Loup-Garou de Thiercelieux. Le Mac h�
 - QR code affiché sur le Mac pour rejoindre la partie depuis le même Wi-Fi.
 - Synchronisation temps réel par WebSocket, avec heartbeat, reconnexion et rechargement HTTP de secours.
 - Un seul écran maître : contrôles de partie et lecture audio. Les autres écrans restent des écrans publics ou des interfaces joueur.
-- Profils avec photo, code privé à 4 chiffres et journal privé.
+- Profils avec photo externalisée, code privé à 4 chiffres avec verrouillage anti-bruteforce et journal privé.
 - Configuration du nombre de joueurs et des cartes, avec 15 cartes et des rôles spéciaux uniques par défaut.
 - Élection du maire avant la première nuit et départage des égalités du village par le maire vivant.
 - Vote individuel ou résultat global annoncé et confirmé par le maître après la discussion de table.
 - Moteur de règles côté serveur : Voleur, Cupidon, loups, Petite Fille, Voyante, Sorcière, Chasseur, votes et victoires.
 - Mode passe-téléphone pour jouer avec un seul appareil.
 - Narration publique reformulée par Mistral LLM et voix Mistral TTS, avec repli local si l’API est indisponible.
-- Persistance locale de la partie et de la configuration après redémarrage.
+- Persistance locale de la partie et de la configuration après redémarrage, avec récupération des sauvegardes corrompues.
+- Suppression des écrans obsolètes et purge automatique des anciens MP3.
 
 ## Démarrage sur le Mac
 
@@ -57,7 +58,7 @@ Variables d’environnement facultatives : `MISTRAL_API_KEY`, `MISTRAL_LLM_MODEL
 
 La configuration est enregistrée dans `data/config.json` avec des permissions `0600`. **Le fichier n’est pas chiffré au repos** : protégez la session de votre Mac. Le dossier `data/` est ignoré par Git. La clé n’est jamais envoyée aux téléphones ni retournée par l’API.
 
-Sans clé, la partie reste jouable : les textes déterministes sont affichés et l’écran maître peut utiliser la synthèse vocale du navigateur. Si Mistral LLM échoue, le texte de secours est conservé ; si Mistral TTS échoue, la voix navigateur peut prendre le relais.
+Sans clé, la partie reste jouable : les textes déterministes sont affichés et l’écran maître peut utiliser la synthèse vocale du navigateur. Si Mistral LLM échoue, le texte de secours est conservé ; si Mistral TTS échoue, la voix navigateur peut prendre le relais. Les narrations dépassées par une nouvelle étape sont abandonnées au lieu d’être jouées en retard, et les MP3 orphelins sont purgés.
 
 ## Paquet de cartes par défaut
 
@@ -79,11 +80,13 @@ Le nombre de joueurs est configurable de 6 à 18. Le paquet doit contenir le nom
 ## Confidentialité et réseau
 
 - Les rôles, journaux privés, tokens et hashes de PIN ne sont sérialisés que pour le client concerné.
-- Les PIN sont hashés avec `scrypt` ; ils ne sont jamais stockés en clair.
+- Les PIN sont hashés avec `scrypt` asynchrone ; ils ne sont jamais stockés en clair. Cinq échecs déclenchent un verrouillage progressif, et le reset du PIN est réservé au salon.
 - L’audio n’est accessible que par le client maître authentifié.
 - La console `/host` et ses API sont réservées aux connexions loopback du Mac, avec validation de l’en-tête `Host` contre le DNS rebinding et un en-tête personnalisé contre les mutations CSRF.
-- Un profil peut être réattribué à un nouvel écran avec son PIN lorsque l’ancien écran est hors ligne ; il reste verrouillé tant qu’un autre écran connecté le détient.
-- Les photos sont compressées dans le navigateur puis stockées localement dans `data/game.json`.
+- Un profil peut être réattribué à un nouvel écran avec son PIN lorsque l’ancien écran est hors ligne ; des pings WebSocket protocole détectent les sockets morts.
+- Les photos sont compressées dans le navigateur puis stockées dans `data/photos/`, pas dans `game.json`. Elles sont servies par une route authentifiée avec cache HTTP et ETag ; les anciennes photos base64 sont migrées automatiquement.
+- Les écrans peuvent être supprimés depuis le maître ou `/host`. Les anciens écrans non réclamés et hors ligne sont purgés au démarrage.
+- Une sauvegarde illisible est renommée en `game.json.corrupt` et remplacée par un état neuf ; un avertissement reste visible dans `/host`.
 - Les tokens et hashes sont eux aussi dans `data/game.json`, en `0600`. Ce mécanisme protège du secret entre joueurs, pas d’un attaquant ayant accès au fichier ou au Wi-Fi.
 
 Utilisez uniquement un Wi-Fi privé de confiance. Le code de salon n’est pas une authentification forte et l’application n’est pas conçue pour être exposée sur Internet.

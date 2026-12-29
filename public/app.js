@@ -53,7 +53,7 @@ function showPinModal(pin, name) {
     h('h2', {}, 'Code privé du profil'),
     h('p', {}, 'Transmettez ce code à ', h('strong', {}, name), ' : il lui permettra de revendiquer son profil sur son écran.'),
     h('p', { class: 'pin-display' }, pin),
-    h('p', { class: 'note' }, 'Ce code ne sera plus affiché. Sans lui, l’écran maître peut en générer un nouveau.'),
+    h('p', { class: 'note' }, 'Ce code ne sera plus affiché. Sans lui, l’écran maître peut en générer un nouveau dans le salon.'),
     h('button', { class: 'btn btn-primary btn-big', type: 'button', onclick: close }, 'J’ai noté le code'));
   const overlay = h('div', { class: 'modal-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Code privé du profil' }, card);
   overlay.addEventListener('click', (event) => { if (event.target === overlay) close(); });
@@ -107,11 +107,13 @@ let token = null;
 let roomCode = '';
 let clientId = null;
 let ws = null;
-let wsPingTimer = null;
 let reconnectTimer = null;
 let reconnectDelay = 1000;
 let connState = 'idle';
 let activeProfileId = null;
+let renderedLayoutKey = '';
+let renderFrame = null;
+const slotSignatures = new Map();
 
 const ui = {
   form: {},
@@ -154,7 +156,7 @@ async function run(fn, { refresh = true } = {}) {
   try {
     const result = await fn();
     if (result && result.public && result.you) applyState(result);
-    if (refresh) refreshState();
+    if (refresh && (!ws || ws.readyState !== WebSocket.OPEN)) refreshState();
     return result;
   } catch (err) {
     if (err.status === 401) { handleSessionExpired(); return null; }
@@ -188,14 +190,9 @@ function connectWs() {
   };
   ws.onclose = () => { setConn('offline'); scheduleReconnect(); };
   ws.onerror = () => { try { ws.close(); } catch {  } };
-  wsPingTimer = setInterval(() => {
-    if (ws && ws.readyState === WebSocket.OPEN) { try { ws.send('ping'); } catch {  } }
-  }, 25000);
 }
 
 function cleanupWs() {
-  clearInterval(wsPingTimer);
-  wsPingTimer = null;
   if (ws) {
     ws.onclose = null;
     try { ws.close(); } catch {  }
@@ -256,6 +253,16 @@ function resetUiSelections() {
   ui.thiefPick = null;
   ui.witchHeal = null;
   ui.witchPoison = null;
+  ui.globalVoteTarget = null;
+  ui.globalVoteChoiceMade = false;
+}
+
+function scheduleRender() {
+  if (renderFrame !== null) return;
+  renderFrame = requestAnimationFrame(() => {
+    renderFrame = null;
+    render();
+  });
 }
 
 function applyState(state) {
@@ -270,7 +277,7 @@ function applyState(state) {
     }
   }
   if (stepKey(pub) !== prevKey) resetUiSelections();
-  render();
+  scheduleRender();
   maybeProcessAudio();
 }
 
@@ -472,7 +479,11 @@ function twoStepButton(label, onConfirm, opts = {}) {
 }
 
 function avatarOf(player, cls = 'pick') {
-  if (player.photo) return h('img', { class: `${cls}-photo`, src: player.photo, alt: '' });
+  if (player.photo) {
+    const separator = player.photo.includes('?') ? '&' : '?';
+    const src = `${player.photo}${separator}token=${encodeURIComponent(token || '')}`;
+    return h('img', { class: `${cls}-photo`, src, alt: '' });
+  }
   return h('span', { class: `${cls}-avatar`, 'aria-hidden': 'true' }, player.name.slice(0, 1).toUpperCase());
 }
 
@@ -518,32 +529,87 @@ function restoreFocus(focus) {
   }
 }
 
+function signature(value) {
+  return JSON.stringify(value, (key, nested) => {
+    if (key === 'serverTime' || key === 'revision') return undefined;
+    if (key === 'photoData' && typeof nested === 'string') return `${nested.length}:${nested.slice(-12)}`;
+    return nested;
+  }) || '';
+}
+
+function renderSlot(container, key, factory, cardSignature) {
+  const fullKey = `${renderedLayoutKey}/${key}`;
+  const existing = Array.from(container.children).find((child) => child.dataset.slot === key);
+  if (existing && slotSignatures.get(fullKey) === cardSignature) return;
+  const node = factory();
+  if (!node) {
+    if (existing) existing.remove();
+    slotSignatures.delete(fullKey);
+    return;
+  }
+  node.dataset.slot = key;
+  if (existing) existing.replaceWith(node);
+  else container.append(node);
+  slotSignatures.set(fullKey, cardSignature);
+}
+
+function orderSlots(container, keys) {
+  const children = Array.from(container.children);
+  const nodes = keys.map((key) => children.find((child) => child.dataset.slot === key)).filter(Boolean);
+  if (nodes.length === children.length && nodes.every((node, index) => node === children[index])) return;
+  for (const node of nodes) container.append(node);
+}
+
 function render() {
   renderTopbar();
   const main = document.getElementById('main');
   if (!main) return;
   const focus = captureFocus();
-  main.replaceChildren();
   if (!S) {
-    main.append(renderJoinCard());
+    renderedLayoutKey = '';
+    slotSignatures.clear();
+    main.replaceChildren(renderJoinCard());
     restoreFocus(focus);
     return;
   }
   const pub = S.public;
-  const layout = h('div', { class: 'layout' });
-  const colA = h('div', { class: 'col' });
-  const colB = h('div', { class: 'col' });
-  if (pub.phase === 'lobby') {
-    colA.append(renderVillageCard(), renderProfilesCard(), renderRolesCard(), renderOptionsCard());
-    colB.append(renderPrivateCard(), renderClientsCard(), renderPlayersCard());
-  } else {
-    colA.append(renderBanner(), renderPrivateCard(), renderActionPanel());
-    colB.append(renderPlayersCard(), renderNarrativeCard());
+  const mode = `${pub.phase === 'lobby' ? 'lobby' : 'game'}:${S.you.isMaster ? 'master' : 'player'}:${S.you.clientId}`;
+  if (mode !== renderedLayoutKey) {
+    renderedLayoutKey = mode;
+    slotSignatures.clear();
+    const layout = h('div', { class: 'layout' });
+    layout.append(h('div', { class: 'col' }), h('div', { class: 'col' }));
+    main.replaceChildren(layout);
   }
-  const master = renderMasterPanel();
-  if (master) colA.append(master);
-  layout.append(colA, colB);
-  main.append(layout);
+  const layout = main.firstElementChild;
+  if (!layout) return;
+  const colA = layout.children[0];
+  const colB = layout.children[1];
+  const uiKey = signature([ui, rolesMeta]);
+  const youKey = signature(S.you);
+  if (pub.phase === 'lobby') {
+    renderSlot(colA, 'village', renderVillageCard, signature([pub.expectedPlayers, pub.players, pub.deckSize, pub.extraCardCount, pub.roleCounts, pub.settings, uiKey]));
+    renderSlot(colA, 'profiles', renderProfilesCard, signature([pub.players, pub.clients, S.you.playerId, S.you.isMaster, S.you.clientId, uiKey]));
+    renderSlot(colA, 'roles', renderRolesCard, signature([pub.roleCounts, pub.deckSize, pub.extraCardCount, uiKey]));
+    renderSlot(colA, 'options', renderOptionsCard, signature([pub.settings, uiKey]));
+    renderSlot(colB, 'private', renderPrivateCard, signature([youKey, pub.settings, pub.phase, pub.day, pub.night, activeProfileId, uiKey]));
+    renderSlot(colB, 'clients', renderClientsCard, signature([pub.clients, uiKey]));
+    renderSlot(colB, 'players', renderPlayersCard, signature([pub.players, pub.phase, pub.lastVoteResult, S.you.playerId, S.you.clientId]));
+  } else {
+    renderSlot(colA, 'banner', renderBanner, signature([pub.phase, pub.day, pub.night, pub.lastNightDeadIds, pub.winner, pub.players]));
+    renderSlot(colA, 'private', renderPrivateCard, signature([youKey, pub.settings, pub.phase, pub.day, pub.night, activeProfileId, uiKey]));
+    renderSlot(colA, 'action', renderActionPanel, signature([pub, youKey, activeProfileId, uiKey]));
+    renderSlot(colB, 'players', renderPlayersCard, signature([pub.players, pub.phase, pub.lastVoteResult, S.you.playerId, S.you.clientId]));
+    renderSlot(colB, 'narrative', renderNarrativeCard, signature([pub.narrative, pub.phase]));
+  }
+  if (S.you.isMaster) renderSlot(colA, 'master', renderMasterPanel, signature([pub, youKey, uiKey]));
+  if (pub.phase === 'lobby') {
+    orderSlots(colA, ['village', 'profiles', 'roles', 'options', 'master']);
+    orderSlots(colB, ['private', 'clients', 'players']);
+  } else {
+    orderSlots(colA, ['banner', 'private', 'action', 'master']);
+    orderSlots(colB, ['players', 'narrative']);
+  }
   restoreFocus(focus);
 }
 
@@ -831,7 +897,10 @@ function renderClientsCard() {
       h('span', { class: `conn-dot ${c.connected ? 'online' : 'offline'}` }, c.connected ? 'En ligne' : 'Hors ligne'),
       h('span', { class: 'client-name' }, c.name),
       c.isMaster ? h('span', { class: 'chip chip-amber' }, 'Maître') : null,
-      h('span', { class: 'note' }, c.playerName ? `→ ${c.playerName}` : 'sans profil')));
+      h('span', { class: 'note' }, c.playerName ? `→ ${c.playerName}` : 'sans profil'),
+      S.you.isMaster && c.id !== S.you.clientId ? twoStepButton('Supprimer', () => run(() => api('/api/session', {
+        method: 'DELETE', body: { clientId: c.id },
+      })), { key: `delete-client.${c.id}`, class: 'btn-danger', confirmLabel: 'Confirmer ?' }) : null));
   }
   card.append(list);
   if (!S.you.isMaster) {
@@ -1092,9 +1161,6 @@ function renderNightPanel() {
           history.append(h('li', {}, `Nuit ${observation.night} : ${playerName(observation.voterId)} → ${playerName(observation.targetId)}`));
         }
         card.append(h('h3', {}, 'Déjà observé'), history);
-      }
-      if (view.spyTargetId) {
-        card.append(h('p', { class: 'note' }, `Vous avez surpris la meute : sa cible est ${playerName(view.spyTargetId)}.`));
       }
     } else {
       card.append(emptyState(STEP_WAIT.loups));

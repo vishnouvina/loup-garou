@@ -98,6 +98,16 @@ export class GameEngine {
     return client;
   }
 
+  removeClient(clientId: string): void {
+    const client = this.requireClient(clientId);
+    if (this.state.masterClientId === clientId && this.state.phase !== 'lobby') {
+      throw new GameError('Transférez le rôle de maître avant de supprimer cet écran.', 409);
+    }
+    if (this.state.masterClientId === clientId) this.state.masterClientId = null;
+    this.state.clients = this.state.clients.filter((candidate) => candidate.id !== clientId);
+    this.commit();
+  }
+
   setClientConnected(clientId: string, connected: boolean): void {
     const client = this.requireClient(clientId);
     client.connected = connected;
@@ -119,16 +129,22 @@ export class GameEngine {
     this.commit();
   }
 
-  addPlayer(name: string, photo: string | null, pin: string): Player {
+  async addPlayer(name: string, photo: string | null, pin: string): Promise<Player> {
     this.requireLobby();
     if (this.state.players.length >= 18) throw new GameError('Le village est limité à 18 joueurs.');
     if (this.state.players.some((player) => player.name.toLowerCase() === name.toLowerCase())) {
       throw new GameError('Un joueur porte déjà ce nom.', 409);
     }
-    const player = buildPlayer(name, photo, pin);
+    const player = await buildPlayer(name, photo, pin);
     this.state.players.push(player);
     this.commit();
     return player;
+  }
+
+  setPlayerPhoto(playerId: string, photoFile: string | null): void {
+    this.requireLobby();
+    this.requirePlayer(playerId).photo = photoFile;
+    this.commit();
   }
 
   removePlayer(playerId: string): void {
@@ -140,7 +156,7 @@ export class GameEngine {
     this.commit();
   }
 
-  claimPlayer(clientId: string, playerId: string, pin: string): void {
+  async claimPlayer(clientId: string, playerId: string, pin: string): Promise<void> {
     const client = this.requireClient(clientId);
     const player = this.requirePlayer(playerId);
     if (client.playerId && client.playerId !== playerId) {
@@ -150,7 +166,28 @@ export class GameEngine {
     if (previousScreens.some((other) => other.connected)) {
       throw new GameError('Ce profil est déjà associé à un autre écran connecté.', 409);
     }
-    if (!verifyPin(pin, player.pinSalt, player.pinHash)) throw new GameError('Code privé incorrect.', 403);
+    const now = Date.now();
+    if (player.pinLockedUntil) {
+      const lockedUntil = Date.parse(player.pinLockedUntil);
+      if (Number.isFinite(lockedUntil) && lockedUntil > now) {
+        throw new GameError(`Trop de tentatives. Réessayez dans ${Math.ceil((lockedUntil - now) / 1000)} s.`, 429);
+      }
+      player.pinLockedUntil = null;
+      player.pinFailures = 0;
+    }
+    if (!await verifyPin(pin, player.pinSalt, player.pinHash)) {
+      player.pinFailures += 1;
+      if (player.pinFailures >= 5) {
+        const duration = Math.min(300_000, 15_000 * 2 ** (player.pinFailures - 5));
+        player.pinLockedUntil = new Date(Date.now() + duration).toISOString();
+        this.commit();
+        throw new GameError(`Trop de tentatives. Réessayez dans ${Math.ceil(duration / 1000)} s.`, 429);
+      }
+      this.commit();
+      throw new GameError('Code privé incorrect.', 403);
+    }
+    player.pinFailures = 0;
+    player.pinLockedUntil = null;
     for (const previous of previousScreens) previous.playerId = null;
     client.playerId = playerId;
     this.commit();
@@ -163,11 +200,14 @@ export class GameEngine {
     this.commit();
   }
 
-  resetPin(playerId: string, pin: string): void {
+  async resetPin(playerId: string, pin: string): Promise<void> {
+    this.requireLobby();
     const player = this.requirePlayer(playerId);
-    const { salt, hash } = hashPin(pin);
+    const { salt, hash } = await hashPin(pin);
     player.pinSalt = salt;
     player.pinHash = hash;
+    player.pinFailures = 0;
+    player.pinLockedUntil = null;
     this.commit();
   }
 
@@ -710,16 +750,17 @@ export class GameEngine {
     if (!global && !tieBreakId) eliminatedId = leaders.length === 1 ? leaders[0] ?? null : null;
     this.state.villageTieCandidateIds = [];
     const killed = eliminatedId ? this.resolveDeaths([eliminatedId]) : [];
+    const recordedVotes: Record<string, string> = global ? {} : votes;
     this.state.lastVoteResult = {
       day: this.state.day,
-      votes,
+      votes: recordedVotes,
       eliminatedId,
       deadIds: killed,
       tie: global ? false : leaders.length !== 1,
       tieBrokenByMayor: !global && Boolean(tieBreakId),
       global,
     };
-    this.state.votes = votes;
+    this.state.votes = recordedVotes;
 
     if (this.state.pendingHunters.length > 0) {
       this.state.phase = 'hunter';
@@ -998,8 +1039,8 @@ export class GameEngine {
     const deadLabels = deadPlayers.map((player) => this.state.settings.revealRoleOnDeath
       ? `${player.name} (${ROLES[player.roleId ?? 'villageois'].name})`
       : player.name);
-    this.state.night = null;
     const winner = this.determineWinner();
+    this.state.night = null;
     if (!winner) this.state.phase = 'day';
     const text = deadNames.length > 0
       ? `Le soleil se lève sur Thiercelieux. Cette nuit, ${this.formatNames(deadLabels)} ${deadNames.length > 1 ? 'ont été découverts sans vie' : 'a été découvert sans vie'}.`

@@ -105,10 +105,12 @@ function renderStatus(data) {
     profile.textContent = c.playerName ? `→ ${c.playerName}` : 'sans profil';
     li.append(profile);
 
+    const removeMaster = c.isMaster && data.phase !== 'lobby';
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `btn ${c.isMaster ? 'btn-ghost' : ''}`;
-    btn.textContent = c.isMaster ? 'Retirer le maître' : 'Définir maître';
+    btn.disabled = removeMaster;
+    btn.textContent = c.isMaster ? (removeMaster ? 'Maître actif' : 'Retirer le maître') : 'Définir maître';
     btn.addEventListener('click', async () => {
       try {
         await hostApi('/api/host/master', {
@@ -121,7 +123,22 @@ function renderStatus(data) {
         toast(err.message);
       }
     });
-    li.append(btn);
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'btn btn-danger';
+    deleteBtn.textContent = 'Supprimer';
+    deleteBtn.disabled = removeMaster;
+    deleteBtn.addEventListener('click', async () => {
+      if (!window.confirm(`Supprimer l’écran ${c.name} ?`)) return;
+      try {
+        await hostApi('/api/host/session', { method: 'DELETE', body: { clientId: c.id } });
+        toast('Écran supprimé.', 'success');
+        poll();
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+    li.append(btn, deleteBtn);
     list.append(li);
   }
 
@@ -155,7 +172,7 @@ async function poll() {
   try {
     const data = await hostApi('/api/host/status');
     setConn(true);
-    showBanner('');
+    showBanner(data.recoveryWarning || '');
     renderStatus(data);
   } catch (err) {
     setConn(false);

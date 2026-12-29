@@ -110,3 +110,49 @@ test('une panne LLM conserve le texte de secours et ne bloque pas le TTS', async
   assert.equal(narrative.text, 'La nuit tombe sur le village.');
   assert.match(narrator.status.lastError ?? '', /LLM est indisponible/);
 });
+
+test('une nouvelle étape marque les narrations en attente comme périmées', async (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-narrator-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const storage = new LocalStorage(dataDir);
+  const first = item();
+  const second = { ...item(), id: 'b'.repeat(32), text: 'La deuxième étape commence.' };
+  const narrator = new MistralNarrator(() => config(''), storage, () => undefined);
+  narrator.process(first, { kind: 'night', facts: { step: 1 } });
+  narrator.process(second, { kind: 'night', facts: { step: 2 } });
+  await waitFor(() => second.audioStatus === 'disabled');
+  assert.equal(first.audioStatus, 'stale');
+  assert.equal(second.audioStatus, 'disabled');
+});
+
+test('une étape dépassée pendant le LLM ne produit pas d’audio tardif', async (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-narrator-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const storage = new LocalStorage(dataDir);
+  const first = item();
+  const second = { ...item(), id: 'b'.repeat(32), text: 'La deuxième étape commence.' };
+  let chatCalls = 0;
+  let releaseFirst: () => void = () => undefined;
+  const gate = new Promise<Response>((resolve) => {
+    releaseFirst = () => resolve(Response.json({ choices: [{ message: { content: 'Première réponse trop tardive.' } }] }));
+  });
+  const fetchMock: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith('/chat/completions')) {
+      chatCalls += 1;
+      if (chatCalls === 1) return gate;
+      return Response.json({ choices: [{ message: { content: 'Deuxième réponse à jour.' } }] });
+    }
+    return Response.json({ audio_data: Buffer.from('audio').toString('base64') });
+  };
+  const narrator = new MistralNarrator(() => config('fake-test-key'), storage, () => undefined, fetchMock);
+  narrator.process(first, { kind: 'night', facts: { step: 1 } });
+  await waitFor(() => chatCalls === 1);
+  narrator.process(second, { kind: 'night', facts: { step: 2 } });
+  releaseFirst();
+  await waitFor(() => second.audioStatus === 'ready');
+  assert.equal(first.audioStatus, 'stale');
+  assert.equal(first.audioFile, null);
+  assert.equal(second.audioStatus, 'ready');
+  assert.equal(chatCalls, 2);
+});

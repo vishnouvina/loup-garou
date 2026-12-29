@@ -13,6 +13,8 @@ interface SpeechResponse {
 export class MistralNarrator implements Narrator {
   lastError: string | null = null;
   private queue: Promise<void> = Promise.resolve();
+  private revision = 0;
+  private pending: Array<{ item: NarrativeItem; context: NarratorContext; revision: number }> = [];
 
   constructor(
     private readonly getConfig: () => AppConfig,
@@ -26,14 +28,36 @@ export class MistralNarrator implements Narrator {
   }
 
   process(item: NarrativeItem, context: NarratorContext): void {
-    this.queue = this.queue.then(() => this.generate(item, context)).catch(() => {
-      item.audioStatus = 'error';
+    const revision = ++this.revision;
+    for (const pending of this.pending) pending.item.audioStatus = 'stale';
+    this.pending.push({ item, context, revision });
+    this.queue = this.queue.then(() => this.drain()).catch(() => {
       this.lastError = 'Le narrateur local a rencontré une erreur.';
       this.onUpdate();
     });
   }
 
-  private async generate(item: NarrativeItem, context: NarratorContext): Promise<void> {
+  private async drain(): Promise<void> {
+    const batch = this.pending.splice(0);
+    const current = batch.at(-1);
+    if (!current) return;
+    for (const stale of batch.slice(0, -1)) stale.item.audioStatus = 'stale';
+    if (batch.length > 1) this.onUpdate();
+    try {
+      await this.generate(current.item, current.context, current.revision);
+    } catch {
+      current.item.audioStatus = current.revision === this.revision ? 'error' : 'stale';
+      this.lastError = 'Le narrateur local a rencontré une erreur.';
+      this.onUpdate();
+    }
+  }
+
+  private async generate(item: NarrativeItem, context: NarratorContext, revision: number): Promise<void> {
+    if (revision !== this.revision) {
+      item.audioStatus = 'stale';
+      this.onUpdate();
+      return;
+    }
     const config = { ...this.getConfig() };
     if (!config.apiKey) {
       item.audioStatus = 'disabled';
@@ -44,21 +68,41 @@ export class MistralNarrator implements Narrator {
     let llmWarning: string | null = null;
     try {
       const rewritten = await this.rewrite(item.text, context, config);
+      if (revision !== this.revision) {
+        item.audioStatus = 'stale';
+        this.onUpdate();
+        return;
+      }
       if (rewritten && rewritten !== item.text) {
         item.text = rewritten;
         this.onUpdate();
       }
     } catch {
+      if (revision !== this.revision) {
+        item.audioStatus = 'stale';
+        this.onUpdate();
+        return;
+      }
       llmWarning = 'Mistral LLM est indisponible ; le texte local est conservé.';
       this.lastError = llmWarning;
     }
 
     try {
       const audio = await this.synthesize(item.text, config);
+      if (revision !== this.revision) {
+        item.audioStatus = 'stale';
+        this.onUpdate();
+        return;
+      }
       item.audioFile = this.storage.saveAudio(item.id, audio);
       item.audioStatus = 'ready';
       this.lastError = llmWarning;
     } catch {
+      if (revision !== this.revision) {
+        item.audioStatus = 'stale';
+        this.onUpdate();
+        return;
+      }
       item.audioStatus = 'error';
       this.lastError = 'Mistral TTS est indisponible ; la voix navigateur peut prendre le relais.';
     }

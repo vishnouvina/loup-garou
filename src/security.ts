@@ -1,5 +1,8 @@
-import { randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 import type { Player } from './types.js';
+
+const scryptAsync = promisify(scrypt);
 
 export class ValidationError extends Error {
   readonly statusCode = 400;
@@ -27,24 +30,27 @@ export function createPin(): string {
   return randomInt(1000, 10000).toString();
 }
 
-export function hashPin(pin: string, salt = randomBytes(16).toString('hex')): { salt: string; hash: string } {
-  return { salt, hash: scryptSync(pin, salt, 32).toString('hex') };
+export async function hashPin(pin: string, salt = randomBytes(16).toString('hex')): Promise<{ salt: string; hash: string }> {
+  const derived = await scryptAsync(pin, salt, 32) as Buffer;
+  return { salt, hash: derived.toString('hex') };
 }
 
-export function verifyPin(pin: string, salt: string, expectedHash: string): boolean {
-  const actual = scryptSync(pin, salt, 32);
+export async function verifyPin(pin: string, salt: string, expectedHash: string): Promise<boolean> {
+  const actual = await scryptAsync(pin, salt, 32) as Buffer;
   const expected = Buffer.from(expectedHash, 'hex');
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-export function buildPlayer(name: string, photo: string | null, pin: string): Player {
-  const { salt, hash } = hashPin(pin);
+export async function buildPlayer(name: string, photo: string | null, pin: string): Promise<Player> {
+  const { salt, hash } = await hashPin(pin);
   return {
     id: createId(),
     name,
     photo,
     pinSalt: salt,
     pinHash: hash,
+    pinFailures: 0,
+    pinLockedUntil: null,
     roleId: null,
     originalRoleId: null,
     alive: true,

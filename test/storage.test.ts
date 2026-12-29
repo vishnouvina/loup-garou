@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -49,4 +49,68 @@ test('le redémarrage normalise une ancienne partie qui n’est pas dans le salo
   assert.equal(engine.state.roleCounts.cupidon, 1);
   assert.equal(engine.state.roleCounts.villageois, 7);
   assert.equal(Object.values(engine.state.roleCounts).reduce((sum, count) => sum + count, 0), 15);
+});
+
+test('une sauvegarde corrompue est conservée et remplacée par un état neuf', (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-storage-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const storage = new LocalStorage(dataDir);
+  writeFileSync(storage.stateFile, '{json-casse', { mode: 0o600 });
+  const loaded = storage.loadState();
+  assert.equal(loaded.phase, 'lobby');
+  assert.deepEqual(loaded.players, []);
+  assert.equal(existsSync(`${storage.stateFile}.corrupt`), true);
+  assert.equal(readFileSync(`${storage.stateFile}.corrupt`, 'utf8'), '{json-casse');
+  assert.match(storage.recoveryWarning ?? '', /game\.json\.corrupt/);
+});
+
+test('la migration rétablit tous les champs joueur manquants', (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-storage-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const storage = new LocalStorage(dataDir);
+  const legacy = createInitialState('OLD') as unknown as Record<string, unknown>;
+  legacy.players = [{ id: 'a'.repeat(32), name: 'Ancien', roleId: 'sorciere', originalRoleId: 'sorciere', alive: true }];
+  writeFileSync(storage.stateFile, JSON.stringify(legacy), { mode: 0o600 });
+  const player = storage.loadState().players[0];
+  assert.ok(player);
+  assert.deepEqual(player.potions, { heal: true, poison: true });
+  assert.equal(player.hasShot, false);
+  assert.deepEqual(player.lovers, []);
+  assert.deepEqual(player.privateNotes, []);
+  assert.deepEqual(player.spyObservations, []);
+  assert.equal(player.pinFailures, 0);
+  assert.equal(player.pinLockedUntil, null);
+});
+
+test('les MP3 absents de la chronique sont purgés', (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-storage-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const storage = new LocalStorage(dataDir);
+  const keptId = 'a'.repeat(32);
+  const staleId = 'b'.repeat(32);
+  const keptFile = storage.saveAudio(keptId, Buffer.from('keep'));
+  const staleFile = storage.saveAudio(staleId, Buffer.from('stale'));
+  const state = createInitialState('TEST');
+  state.narrative.push({
+    id: keptId, day: 1, phase: 'night', text: 'Conservé', createdAt: new Date().toISOString(),
+    audioStatus: 'ready', audioFile: keptFile, playedBy: [],
+  });
+  storage.saveState(state);
+  assert.equal(existsSync(path.join(storage.audioDir, keptFile)), true);
+  assert.equal(existsSync(path.join(storage.audioDir, staleFile)), false);
+});
+
+test('les anciennes photos base64 sont migrées vers des fichiers', (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-storage-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const storage = new LocalStorage(dataDir);
+  const legacy = createInitialState('OLD') as unknown as Record<string, unknown>;
+  const playerId = 'a'.repeat(32);
+  const dataUrl = `data:image/png;base64,${Buffer.from('old-photo').toString('base64')}`;
+  legacy.players = [{ id: playerId, name: 'Photo', photo: dataUrl }];
+  writeFileSync(storage.stateFile, JSON.stringify(legacy), { mode: 0o600 });
+  const loaded = storage.loadState();
+  assert.equal(loaded.players[0]?.photo, `${playerId}.png`);
+  assert.equal(existsSync(path.join(storage.photoDir, `${playerId}.png`)), true);
+  assert.equal(readFileSync(storage.stateFile, 'utf8').includes('data:image'), false);
 });

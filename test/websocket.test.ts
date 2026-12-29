@@ -78,7 +78,7 @@ test('les pages et les WebSockets servent le bon état privé en boucle locale',
   assert.equal(JSON.stringify(update).includes('pinHash'), false);
 });
 
-test('le heartbeat conserve les clients actifs et expire les sockets muets', async (t) => {
+test('les pings protocole conservent les clients actifs et expirent les sockets muets', async (t) => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-heartbeat-'));
   const server = new GameServer({
     dataDir,
@@ -87,41 +87,76 @@ test('le heartbeat conserve les clients actifs et expire les sockets muets', asy
   });
   await server.listen(0, '127.0.0.1');
   const base = `http://127.0.0.1:${server.portNumber}`;
-  const join = await fetch(`${base}/api/session`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ roomCode: server.state.roomCode, name: 'Téléphone mobile' }),
+  const sessions: Array<{ token: string; clientId: string }> = [];
+  for (const name of ['Actif', 'Muet']) {
+    const join = await fetch(`${base}/api/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomCode: server.state.roomCode, name }),
+    });
+    sessions.push(await join.json() as { token: string; clientId: string });
+  }
+  const url = (token: string) => `ws://127.0.0.1:${server.portNumber}/ws?token=${encodeURIComponent(token)}`;
+  const active = new WebSocket(url(sessions[0]!.token));
+  const mute = new WebSocket(url(sessions[1]!.token), { autoPong: false });
+  t.after(async () => {
+    active.terminate();
+    mute.terminate();
+    await server.close();
+    rmSync(dataDir, { recursive: true, force: true });
   });
-  const session = await join.json() as { token: string; clientId: string };
-  const socket = new WebSocket(`ws://127.0.0.1:${server.portNumber}/ws?token=${encodeURIComponent(session.token)}`);
+  await Promise.all([once(active, 'open'), once(mute, 'open')]);
+  const activeClient = server.state.clients.find((candidate) => candidate.id === sessions[0]!.clientId);
+  const muteClient = server.state.clients.find((candidate) => candidate.id === sessions[1]!.clientId);
+  assert.ok(activeClient && muteClient);
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(active.readyState, WebSocket.OPEN);
+  assert.equal(activeClient.connected, true);
+  assert.equal(Number(mute.readyState), WebSocket.CLOSED);
+  const deadline = Date.now() + 1000;
+  while (muteClient.connected && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(muteClient.connected, false);
+  const state = await fetch(`${base}/api/state`, { headers: { Authorization: `Bearer ${sessions[0]!.token}` } });
+  const body = await state.json() as ClientState;
+  assert.equal(typeof body.public.clients.find((client) => client.id === sessions[0]!.clientId)?.lastSeen, 'string');
+});
+
+test('supprimer une session ferme son WebSocket sans erreur serveur', async (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-ws-delete-'));
+  const server = new GameServer({ dataDir, narratorFactory: (onUpdate) => new SilentNarrator(onUpdate) });
+  await server.listen(0, '127.0.0.1');
+  const base = `http://127.0.0.1:${server.portNumber}`;
+  const join = async (name: string) => {
+    const response = await fetch(`${base}/api/session`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomCode: server.state.roomCode, name }),
+    });
+    return await response.json() as { token: string; clientId: string };
+  };
+  const master = await join('Maître');
+  const other = await join('Écran supprimé');
+  await fetch(`${base}/api/master/claim`, { method: 'POST', headers: { Authorization: `Bearer ${master.token}` } });
+  const socket = new WebSocket(`ws://127.0.0.1:${server.portNumber}/ws?token=${encodeURIComponent(other.token)}`);
   t.after(async () => {
     socket.terminate();
     await server.close();
     rmSync(dataDir, { recursive: true, force: true });
   });
   await once(socket, 'open');
-  const client = server.state.clients.find((candidate) => candidate.id === session.clientId);
-  assert.ok(client);
-  assert.equal(client.connected, true);
-
-  const pingTimer = setInterval(() => {
-    if (socket.readyState === WebSocket.OPEN) socket.send('ping');
-  }, 10);
-  await new Promise((resolve) => setTimeout(resolve, 110));
-  clearInterval(pingTimer);
-  assert.equal(socket.readyState, WebSocket.OPEN);
-  assert.equal(client.connected, true);
-
-  const deadline = Date.now() + 2000;
+  const deleted = await fetch(`${base}/api/session`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${master.token}` },
+    body: JSON.stringify({ clientId: other.clientId }),
+  });
+  assert.equal(deleted.status, 204);
+  const deadline = Date.now() + 1000;
   while (Number(socket.readyState) !== WebSocket.CLOSED && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.equal(Number(socket.readyState), WebSocket.CLOSED);
-  while (client.connected && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.equal(client.connected, false);
-  const state = await fetch(`${base}/api/state`, { headers: { Authorization: `Bearer ${session.token}` } });
-  const body = await state.json() as ClientState;
-  assert.equal(typeof body.public.clients[0]?.lastSeen, 'string');
+  const state = await fetch(`${base}/api/state`, { headers: { Authorization: `Bearer ${master.token}` } });
+  assert.equal(state.status, 200);
+  assert.equal(server.state.clients.some((client) => client.id === other.clientId), false);
 });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -76,6 +76,8 @@ test('la console Mac protège la clé et les routes maître', async (t) => {
   assert.equal((status.data as { hasApiKey: boolean }).hasApiKey, true);
   assert.equal(status.text.includes(fakeKey), false);
   assert.match((status.data as { qrDataUrl: string }).qrDataUrl, /^data:image\/png;base64,/);
+  const cachedStatus = await api(base, '/api/host/status');
+  assert.equal((cachedStatus.data as { qrDataUrl: string }).qrDataUrl, (status.data as { qrDataUrl: string }).qrDataUrl);
   assert.equal(statSync(path.join(dataDir, 'config.json')).mode & 0o777, 0o600);
   const reboundStatus = await new Promise<number>((resolve, reject) => {
     const url = new URL(base);
@@ -101,6 +103,25 @@ test('la console Mac protège la clé et les routes maître', async (t) => {
   assert.equal(oldMaster.status, 403);
 });
 
+test('les écrans peuvent être supprimés sans perdre le maître en partie', async (t) => {
+  const { dataDir, server, base } = await harness();
+  t.after(async () => { await server.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  const master = await join(base, server.state.roomCode, 'Maître');
+  const other = await join(base, server.state.roomCode, 'Ancien écran');
+  await api(base, '/api/master/claim', { method: 'POST', token: master.token });
+  const deleted = await api(base, '/api/session', { method: 'DELETE', token: master.token, body: { clientId: other.clientId } });
+  assert.equal(deleted.status, 204);
+  assert.equal(server.state.clients.some((client) => client.id === other.clientId), false);
+  server.state.phase = 'mayor';
+  const selfDelete = await api(base, '/api/session', { method: 'DELETE', token: master.token, body: {} });
+  assert.equal(selfDelete.status, 409);
+  assert.equal(server.state.masterClientId, master.clientId);
+  server.state.phase = 'lobby';
+  const hostDelete = await api(base, '/api/host/session', { method: 'DELETE', body: { clientId: master.clientId } });
+  assert.equal(hostDelete.status, 204);
+  assert.equal(server.state.clients.length, 0);
+});
+
 test('les profils exigent le PIN et les secrets ne fuient pas dans les états', async (t) => {
   const { dataDir, server, base } = await harness();
   t.after(async () => { await server.close(); rmSync(dataDir, { recursive: true, force: true }); });
@@ -119,12 +140,47 @@ test('les profils exigent le PIN et les secrets ne fuient pas dans les états', 
   assert.equal((claimed.data as { you: { playerId: string } }).you.playerId, playerId);
   const duplicate = await api(base, `/api/players/${playerId}/claim`, { method: 'POST', token: first.token, body: { pin: '1234' } });
   assert.equal(duplicate.status, 409);
+  const wrongUnclaim = await api(base, `/api/players/${playerId}/unclaim`, { method: 'POST', token: first.token });
+  assert.equal(wrongUnclaim.status, 403);
 
   const state = await api(base, '/api/state', { token: first.token });
   assert.equal(state.text.includes('pinHash'), false);
   assert.equal(state.text.includes('pinSalt'), false);
   assert.equal(state.text.includes(first.token), false);
   assert.equal(state.text.includes(second.token), false);
+});
+
+test('les photos sont externalisées, authentifiées et cachées par ETag', async (t) => {
+  const { dataDir, server, base } = await harness();
+  t.after(async () => { await server.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  const client = await join(base, server.state.roomCode, 'Écran photo');
+  const dataUrl = `data:image/png;base64,${Buffer.from('photo-test').toString('base64')}`;
+  const created = await api(base, '/api/players', {
+    method: 'POST', token: client.token, body: { name: 'Alice', pin: '1234', photo: dataUrl },
+  });
+  assert.equal(created.status, 201, created.text);
+  const player = server.state.players[0];
+  assert.ok(player?.photo && !player.photo.startsWith('data:'));
+  const photoPath = path.join(server.storage.photoDir, player.photo);
+  assert.equal(existsSync(photoPath), true);
+  const state = await api(base, '/api/state', { token: client.token });
+  assert.equal(state.text.includes('data:image'), false);
+  const photoUrl = (state.data as { public: { players: Array<{ photo: string | null }> } }).public.players[0]?.photo;
+  assert.equal(photoUrl, `/api/players/${player.id}/photo`);
+  assert.equal((await fetch(`${base}${photoUrl}`)).status, 401);
+  const authenticatedUrl = `${base}${photoUrl}?token=${encodeURIComponent(client.token)}`;
+  const photo = await fetch(authenticatedUrl);
+  assert.equal(photo.status, 200);
+  assert.equal(photo.headers.get('content-type'), 'image/png');
+  assert.match(photo.headers.get('cache-control') ?? '', /private, max-age=3600/);
+  const etag = photo.headers.get('etag');
+  assert.ok(etag);
+  assert.equal(Buffer.from(await photo.arrayBuffer()).toString(), 'photo-test');
+  const cached = await fetch(authenticatedUrl, { headers: { 'If-None-Match': etag } });
+  assert.equal(cached.status, 304);
+  const deleted = await api(base, `/api/players/${player.id}`, { method: 'DELETE', token: client.token });
+  assert.equal(deleted.status, 204);
+  assert.equal(existsSync(photoPath), false);
 });
 
 test('les entrées invalides renvoient des erreurs 400 explicites', async (t) => {
@@ -148,6 +204,21 @@ test('les entrées invalides renvoient des erreurs 400 explicites', async (t) =>
     method: 'POST', token: client.token, body: { name: 'Alice', pin: '1234', photo: 'not-an-image' },
   });
   assert.equal(invalidPhoto.status, 400);
+});
+
+test('les tentatives de jointure sont limitées par adresse', async (t) => {
+  const { dataDir, server, base } = await harness();
+  t.after(async () => { await server.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const result = await api(base, '/api/session', {
+      method: 'POST', body: { roomCode: '----', name: `Écran ${attempt}` },
+    });
+    assert.equal(result.status, 403);
+  }
+  const blocked = await api(base, '/api/session', {
+    method: 'POST', body: { roomCode: '----', name: 'Écran bloqué' },
+  });
+  assert.equal(blocked.status, 429);
 });
 
 test('le mode passe-téléphone permet une partie sans profil réclamé sans dévoiler les rôles', async (t) => {
@@ -242,10 +313,25 @@ test('les anciens audios de vengeance secrète ne sont pas servis', async (t) =>
   assert.equal(revealed.text, 'test-audio');
 });
 
+test('le serveur récupère une sauvegarde corrompue et alerte la console Mac', async (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-test-'));
+  writeFileSync(path.join(dataDir, 'game.json'), '{casse', { mode: 0o600 });
+  const server = new GameServer({ dataDir, narratorFactory: (onUpdate) => new SilentNarrator(onUpdate) });
+  await server.listen(0, '127.0.0.1');
+  t.after(async () => { await server.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  const status = await api(`http://127.0.0.1:${server.portNumber}`, '/api/host/status');
+  assert.equal(status.status, 200);
+  const data = status.data as { phase: string; recoveryWarning: string };
+  assert.equal(data.phase, 'lobby');
+  assert.match(data.recoveryWarning, /game\.json\.corrupt/);
+});
+
 test('la partie et la configuration survivent à un redémarrage du serveur', async (t) => {
   const { dataDir, server, base } = await harness();
   const roomCode = server.state.roomCode;
   const client = await join(base, roomCode, 'Écran persistant');
+  const ghost = await join(base, roomCode, 'Écran fantôme');
+  server.state.clients.find((candidate) => candidate.id === ghost.clientId)!.connected = false;
   await api(base, '/api/players', { method: 'POST', token: client.token, body: { name: 'Alice', pin: '1234', photo: null } });
   await api(base, '/api/host/settings', { method: 'POST', body: { apiKey: 'temporary-test-key' } });
   await server.close();
@@ -254,6 +340,8 @@ test('la partie et la configuration survivent à un redémarrage du serveur', as
   t.after(async () => { await restarted.close(); rmSync(dataDir, { recursive: true, force: true }); });
   assert.equal(restarted.state.roomCode, roomCode);
   assert.equal(restarted.state.players.length, 1);
+  assert.equal(restarted.state.clients.some((candidate) => candidate.id === ghost.clientId), false);
+  assert.equal(restarted.state.clients.some((candidate) => candidate.id === client.clientId), true);
   assert.ok(restarted.state.clients.every((client) => !client.connected));
   assert.equal(restarted.storage.loadConfig().apiKey, 'temporary-test-key');
 });
