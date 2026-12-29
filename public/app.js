@@ -207,6 +207,11 @@ function syncBusyFlag() {
   if (main) main.setAttribute('aria-busy', ui.busy.size ? 'true' : 'false');
 }
 
+function playerActionKey(key) {
+  const playerId = actorParams().playerId;
+  return playerId ? `${key}.${playerId}` : key;
+}
+
 async function runAction(key, fn, opts = {}) {
   if (busy(key)) return null;
   if (key) ui.busy.add(key);
@@ -617,6 +622,7 @@ function restoreFocus(focus) {
 function signature(value) {
   return JSON.stringify(value, (key, nested) => {
     if (key === 'serverTime' || key === 'revision') return undefined;
+    if (nested instanceof Set) return [...nested].sort();
     if (key === 'photoData' && typeof nested === 'string') return `${nested.length}:${nested.slice(-12)}`;
     return nested;
   }) || '';
@@ -872,7 +878,7 @@ function renderProfileItem(p) {
   }
   if (you.isMaster) {
     actions.append(h('button', {
-      class: 'btn btn-ghost', type: 'button',
+      class: 'btn btn-ghost', type: 'button', disabled: busy(`resetPin.${p.id}`),
       onclick: async () => {
         const result = await runAction(`resetPin.${p.id}`, () => api(`/api/players/${encodeURIComponent(p.id)}/reset-pin`, { method: 'POST' }));
         if (result && result.pin) showPinModal(result.pin, p.name);
@@ -1112,7 +1118,7 @@ function renderActionPanel() {
 }
 
 function sendNightAction(action) {
-  const key = action.type === 'spy' ? null : `night.${action.type}`;
+  const key = action.type === 'spy' ? null : playerActionKey(`night.${action.type}`);
   return runAction(key, () => api('/api/actions/night', { method: 'POST', body: { action, ...actorParams() } }));
 }
 
@@ -1142,7 +1148,7 @@ function renderMayorPanel() {
     && player.id !== view.playerId
     && (pub.mayorRound === 1 || pub.mayorCandidateIds.includes(player.id)));
   card.append(pickGrid(candidates, view.voteTargetId, (id) => {
-    runAction('mayorVote', () => api('/api/actions/mayor', { method: 'POST', body: { targetId: id, ...actorParams() } }));
+    runAction(playerActionKey('mayorVote'), () => api('/api/actions/mayor', { method: 'POST', body: { targetId: id, ...actorParams() } }));
   }));
   if (pub.mayorResults.length) {
     const history = h('ul', { class: 'vote-list' });
@@ -1360,7 +1366,7 @@ function renderVotePanel() {
     if (view.playerId === pub.mayorId) {
       card.append(h('p', {}, 'Le vote est à égalité. En tant que maire, choisissez le joueur éliminé.'));
       card.append(pickGrid(pub.villageTieCandidateIds.map(playerById).filter((player) => player && player.id !== view.playerId), null, (id) => {
-        runAction('villageTie', () => api('/api/actions/village-tie', { method: 'POST', body: { targetId: id, ...actorParams() } }));
+        runAction(playerActionKey('villageTie'), () => api('/api/actions/village-tie', { method: 'POST', body: { targetId: id, ...actorParams() } }));
       }));
     } else {
       card.append(emptyState('Égalité : en attente du choix du maire…'));
@@ -1376,7 +1382,7 @@ function renderVotePanel() {
     grid.append(h('button', {
       class: `pick ${view.voteTargetId === p.id ? 'pick-selected' : ''}`,
       type: 'button',
-      onclick: () => runAction('vote', () => api('/api/actions/vote', { method: 'POST', body: { targetId: p.id, ...actorParams() } })),
+      onclick: () => runAction(playerActionKey('vote'), () => api('/api/actions/vote', { method: 'POST', body: { targetId: p.id, ...actorParams() } })),
     }, avatarOf(p), h('span', { class: 'pick-name' }, p.name), p.hasVoted ? h('span', { class: 'chip chip-amber' }, 'a voté') : null));
   }
   card.append(grid);
@@ -1438,13 +1444,13 @@ function renderHunterPanel() {
   for (const p of livingOthers(view)) {
     grid.append(h('button', {
       class: 'pick', type: 'button',
-      onclick: () => runAction('hunter', () => api('/api/actions/hunter', { method: 'POST', body: { targetId: p.id, ...actorParams() } })),
+      onclick: () => runAction(playerActionKey('hunter'), () => api('/api/actions/hunter', { method: 'POST', body: { targetId: p.id, ...actorParams() } })),
     }, avatarOf(p), h('span', { class: 'pick-name' }, p.name)));
   }
   card.append(grid, h('div', { class: 'btn-row' },
     h('button', {
       class: 'btn btn-ghost', type: 'button',
-      onclick: () => runAction('hunter', () => api('/api/actions/hunter', { method: 'POST', body: { targetId: null, ...actorParams() } })),
+      onclick: () => runAction(playerActionKey('hunter'), () => api('/api/actions/hunter', { method: 'POST', body: { targetId: null, ...actorParams() } })),
     }, 'Passer mon tir')));
   return card;
 }
@@ -1607,7 +1613,7 @@ function renderGlobalVotePanel(pub) {
       ui.globalVoteChoiceMade = false;
       return runAction('masterGlobalVote', () => api('/api/master/global-vote', { method: 'POST', body: { targetId } }));
     }, {
-      key: 'masterGlobalVote', class: 'btn-primary', disabled: !ui.globalVoteChoiceMade,
+      key: 'masterGlobalVote', class: 'btn-primary', disabled: !ui.globalVoteChoiceMade || busy('masterGlobalVote'),
       confirmLabel: `Confirmer : ${selectedName || 'choix invalide'} (${pub.ballotCount} bulletin(s))`,
     })));
   return wrap;
@@ -1625,9 +1631,8 @@ function renderMasterPanel() {
     const checks = lobbyChecks(pub);
     const ok = checks.every((c) => c.ok);
     controls.append(h('button', {
-      class: 'btn btn-primary', type: 'button', disabled: !ok,
+      class: 'btn btn-primary', type: 'button', disabled: !ok || busy('masterStart'),
       onclick: () => runAction('masterStart', () => api('/api/master/start', { method: 'POST' })),
-      disabled: busy('masterStart'),
     }, 'Distribuer les rôles et élire le maire'));
     card.append(controls);
     if (!ok) {

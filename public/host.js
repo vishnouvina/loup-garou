@@ -87,7 +87,10 @@ function renderStatus(data) {
       : '—';
   }
 
-  const signature = JSON.stringify([data.phase, data.masterClientId, pendingMaster, data.clients]);
+  const clients = (data.clients || []).map((client) => [
+    client.id, client.name, client.connected, client.isMaster, client.playerName,
+  ]);
+  const signature = JSON.stringify([data.phase, data.masterClientId, pendingMaster, clients]);
   if (signature === clientsSignature) {
     renderKeyStatus(data);
     return;

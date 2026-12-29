@@ -73,7 +73,10 @@ test('la console Mac protège la clé et les routes maître', async (t) => {
   assert.equal(saved.text.includes(fakeKey), false);
   const status = await api(base, '/api/host/status');
   assert.equal(status.status, 200);
-  assert.equal((status.data as { hasApiKey: boolean }).hasApiKey, true);
+  const hostStatus = status.data as { hasApiKey: boolean; players: number; deckSize: number };
+  assert.equal(hostStatus.hasApiKey, true);
+  assert.equal(hostStatus.players, server.state.players.length);
+  assert.equal(hostStatus.deckSize, Object.values(server.state.roleCounts).reduce((sum, count) => sum + count, 0));
   assert.equal(status.text.includes(fakeKey), false);
   assert.match((status.data as { qrDataUrl: string }).qrDataUrl, /^data:image\/png;base64,/);
   const cachedStatus = await api(base, '/api/host/status');
