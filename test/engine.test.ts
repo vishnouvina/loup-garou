@@ -42,6 +42,41 @@ function startGameAndElectMayor(state: GameState, engine: GameEngine): void {
   assert.equal(state.phase, 'night');
 }
 
+test('le maître ne peut pas être retiré pendant une partie', () => {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state);
+  const master = engine.addClient('Maître');
+  engine.setMaster(master.id);
+  state.phase = 'mayor';
+  assert.throws(() => engine.setMaster(null), /doit rester désigné/);
+  assert.equal(state.masterClientId, master.id);
+});
+
+test('le redémarrage ajuste le paquet au nombre de profils', () => {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state);
+  engine.setSettings({ sharedScreenMode: true });
+  for (let index = 0; index < 6; index += 1) engine.addPlayer(`Joueur ${index}`, null, '1234');
+  engine.restart();
+  assert.equal(state.expectedPlayers, 6);
+  assert.equal(Object.values(state.roleCounts).reduce((sum, count) => sum + count, 0), 8);
+  assert.doesNotThrow(() => engine.startGame());
+  assert.equal(state.phase, 'mayor');
+});
+
+test('le redémarrage conserve au moins un loup et un joueur du village', () => {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state);
+  engine.setSettings({ sharedScreenMode: true });
+  state.roleCounts = { chasseur: 0, cupidon: 0, loup: 18, petite_fille: 0, villageois: 1, sorciere: 0, voleur: 0, voyante: 0 };
+  for (let index = 0; index < 6; index += 1) engine.addPlayer(`Joueur ${index}`, null, '1234');
+  engine.restart();
+  assert.equal(Object.values(state.roleCounts).reduce((sum, count) => sum + count, 0), 8);
+  assert.ok(state.roleCounts.loup > 0);
+  assert.ok(state.roleCounts.loup < 8);
+  assert.doesNotThrow(() => engine.startGame());
+});
+
 test('la distribution par défaut contient 15 cartes avec des rôles spéciaux uniques', () => {
   const state = createInitialState('TEST');
   assert.equal(Object.values(state.roleCounts).reduce((sum, count) => sum + count, 0), 15);
@@ -289,6 +324,37 @@ test('la vengeance après un vote reste neutre quand le rôle du Chasseur est se
   assert.equal(JSON.stringify(publicState).includes('Chasseur'), false);
   engine.submitHunterTarget(hunter.id, null);
   assert.equal(state.phase, 'reveal');
+});
+
+test('le maître peut annoncer une élimination globale sans bulletins individuels', () => {
+  const { state, engine } = setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  state.night = null;
+  state.phase = 'vote';
+  state.day = 2;
+  const target = state.players[2];
+  assert.ok(target);
+  engine.masterGlobalVote(target.id);
+  assert.equal(target.alive, false);
+  assert.equal(state.phase, 'reveal');
+  assert.equal(state.lastVoteResult?.global, true);
+  assert.equal(state.lastVoteResult?.eliminatedId, target.id);
+  assert.deepEqual(state.lastVoteResult?.votes, {});
+  assert.match(state.narrative.at(-1)?.text ?? '', /Le vote global désigne/);
+});
+
+test('le maître peut annoncer un vote global sans élimination', () => {
+  const { state, engine } = setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  state.night = null;
+  state.phase = 'vote';
+  state.day = 2;
+  engine.masterGlobalVote(null);
+  assert.equal(state.phase, 'reveal');
+  assert.equal(state.lastVoteResult?.global, true);
+  assert.equal(state.lastVoteResult?.eliminatedId, null);
+  assert.ok(state.players.every((player) => player.alive));
+  assert.match(state.narrative.at(-1)?.text ?? '', /Le vote global ne désigne personne/);
 });
 
 test('sans maire, un vote égalitaire n’élimine personne', () => {

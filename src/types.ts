@@ -99,6 +99,7 @@ export interface VoteResult {
   deadIds: string[];
   tie: boolean;
   tieBrokenByMayor: boolean;
+  global: boolean;
 }
 
 export interface MayorResult {
@@ -171,6 +172,7 @@ export interface PublicClient {
   id: string;
   name: string;
   connected: boolean;
+  lastSeen: string;
   claimed: boolean;
   playerName: string | null;
   isMaster: boolean;

@@ -44,6 +44,7 @@ export function serializePublic(state: GameState): PublicState {
       id: client.id,
       name: client.name,
       connected: client.connected,
+      lastSeen: client.lastSeen,
       claimed: Boolean(client.playerId),
       playerName: state.players.find((player) => player.id === client.playerId)?.name ?? null,
       isMaster: state.masterClientId === client.id,

@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { DEFAULT_ROLE_COUNTS, ROLES, deckFromCounts, isWolf, maxCountForRole, normalizeRoleCounts } from './roles.js';
+import { DEFAULT_ROLE_COUNTS, ROLES, deckFromCounts, fitRoleCountsToPlayerCount, isWolf, maxCountForRole } from './roles.js';
 import { buildPlayer, createId, createRoomCode, createToken, hashPin, verifyPin } from './security.js';
 import type {
   Client,
@@ -111,6 +111,9 @@ export class GameEngine {
   }
 
   setMaster(clientId: string | null): void {
+    if (clientId === null && this.state.phase !== 'lobby') {
+      throw new GameError('Un écran maître doit rester désigné pendant la partie.', 409);
+    }
     if (clientId !== null) this.requireClient(clientId);
     this.state.masterClientId = clientId;
     this.commit();
@@ -258,9 +261,9 @@ export class GameEngine {
 
   restart(): void {
     this.state.phase = 'lobby';
-    this.state.roleCounts = normalizeRoleCounts(this.state.roleCounts);
     this.state.day = 0;
     this.state.expectedPlayers = Math.min(18, Math.max(6, this.state.players.length || 13));
+    this.state.roleCounts = fitRoleCountsToPlayerCount(this.state.roleCounts, this.state.expectedPlayers);
     this.state.night = null;
     this.state.votes = {};
     this.state.villageTieCandidateIds = [];
@@ -526,6 +529,7 @@ export class GameEngine {
       deadIds: [],
       tie: true,
       tieBrokenByMayor: false,
+      global: false,
     };
     this.state.votes = votes;
     this.queueNarrative('Le maître clôt le vote à égalité sans élimination, faute de choix du maire.', {
@@ -533,6 +537,17 @@ export class GameEngine {
       facts: { day: this.state.day, override: true },
     });
     this.concludeVote();
+    this.commit();
+  }
+
+  masterGlobalVote(targetId: string | null): void {
+    if (this.state.phase !== 'vote') throw new GameError('Le vote n’est pas ouvert.', 409);
+    if (this.state.villageTieCandidateIds.length > 0) {
+      throw new GameError('Le maire doit d’abord départager les ex æquo.', 409);
+    }
+    const target = targetId === null ? null : this.requirePlayer(targetId);
+    if (target && !target.alive) throw new GameError('Choisissez un joueur vivant.', 409);
+    this.resolveVote(true, targetId, true);
     this.commit();
   }
 
@@ -658,11 +673,11 @@ export class GameEngine {
     this.prepareFirstStep();
   }
 
-  private resolveVote(force: boolean, tieBreakId: string | null = null): void {
+  private resolveVote(force: boolean, tieBreakId: string | null = null, global = false): void {
     if (this.state.phase !== 'vote') return;
-    if (!tieBreakId && this.state.villageTieCandidateIds.length > 0) return;
+    if (!global && !tieBreakId && this.state.villageTieCandidateIds.length > 0) return;
     const living = this.livingPlayers();
-    if (!force && !living.every((player) => this.state.votes[player.id])) return;
+    if (!global && !force && !living.every((player) => this.state.votes[player.id])) return;
     const votes = Object.fromEntries(
       Object.entries(this.state.votes).filter(([voterId, targetId]) => {
         const voter = this.state.players.find((player) => player.id === voterId);
@@ -675,7 +690,9 @@ export class GameEngine {
     const max = Math.max(0, ...counts.values());
     const leaders = [...counts.entries()].filter(([, count]) => count === max && max > 0).map(([id]) => id);
     let eliminatedId: string | null = null;
-    if (tieBreakId) {
+    if (global) {
+      eliminatedId = tieBreakId;
+    } else if (tieBreakId) {
       if (!this.state.villageTieCandidateIds.includes(tieBreakId)) throw new GameError('Ce joueur ne fait pas partie des ex æquo.', 409);
       eliminatedId = tieBreakId;
     } else if (leaders.length > 1) {
@@ -690,7 +707,7 @@ export class GameEngine {
         return;
       }
     }
-    if (!tieBreakId) eliminatedId = leaders.length === 1 ? leaders[0] ?? null : null;
+    if (!global && !tieBreakId) eliminatedId = leaders.length === 1 ? leaders[0] ?? null : null;
     this.state.villageTieCandidateIds = [];
     const killed = eliminatedId ? this.resolveDeaths([eliminatedId]) : [];
     this.state.lastVoteResult = {
@@ -698,8 +715,9 @@ export class GameEngine {
       votes,
       eliminatedId,
       deadIds: killed,
-      tie: leaders.length !== 1,
-      tieBrokenByMayor: Boolean(tieBreakId),
+      tie: global ? false : leaders.length !== 1,
+      tieBrokenByMayor: !global && Boolean(tieBreakId),
+      global,
     };
     this.state.votes = votes;
 
@@ -723,9 +741,19 @@ export class GameEngine {
     const additionalDeaths = (result?.deadIds ?? [])
       .filter((id) => id !== result?.eliminatedId)
       .map((id) => this.requirePlayer(id).name);
-    let text = eliminated
-      ? `${eliminated.name} a été désigné par le village.${this.state.settings.revealRoleOnDeath ? ` Son rôle est révélé : ${ROLES[eliminated.roleId ?? 'villageois'].name}.` : ''}`
-      : 'Le vote ne dégage aucune majorité. Personne ne quitte le village aujourd’hui.';
+    let text: string;
+    if (result?.global) {
+      text = eliminated
+        ? `Le vote global désigne ${eliminated.name}.`
+        : 'Le vote global ne désigne personne. Personne ne quitte le village aujourd’hui.';
+    } else {
+      text = eliminated
+        ? `${eliminated.name} a été désigné par le village.`
+        : 'Le vote ne dégage aucune majorité. Personne ne quitte le village aujourd’hui.';
+    }
+    if (eliminated && this.state.settings.revealRoleOnDeath) {
+      text += ` Son rôle est révélé : ${ROLES[eliminated.roleId ?? 'villageois'].name}.`;
+    }
     if (result?.tieBrokenByMayor) text += ' Le maire a tranché entre les joueurs ex æquo.';
     if (additionalDeaths.length > 0) text += ` La série d’éliminations emporte aussi ${this.formatNames(additionalDeaths)}.`;
     const winner = this.determineWinner();
@@ -738,6 +766,7 @@ export class GameEngine {
         dead: (result?.deadIds ?? []).map((id) => this.requirePlayer(id).name),
         tie: result?.tie ?? true,
         tieBrokenByMayor: result?.tieBrokenByMayor ?? false,
+        global: result?.global ?? false,
       },
     });
     if (winner) this.applyWinnerIfAny();

@@ -61,6 +61,9 @@ test('la console Mac protège la clé et les routes maître', async (t) => {
   assert.equal(forbidden.status, 403);
   const claimed = await api(base, '/api/master/claim', { method: 'POST', token: first.token });
   assert.equal(claimed.status, 200);
+  const missingTransfer = await api(base, '/api/master/transfer', { method: 'POST', token: first.token, body: {} });
+  assert.equal(missingTransfer.status, 400);
+  assert.equal(server.state.masterClientId, first.clientId);
   const secondClaim = await api(base, '/api/master/claim', { method: 'POST', token: second.token });
   assert.equal(secondClaim.status, 409);
 
@@ -202,6 +205,21 @@ test('le mode passe-téléphone permet une partie sans profil réclamé sans dé
   assert.notEqual(spectatorData.public.night, null);
   assert.equal(spectatorData.public.mayorId, candidate.id);
   assert.equal(spectatorData.public.players.find((player) => player.id === candidate.id)?.isMayor, true);
+
+  server.state.night = null;
+  server.state.phase = 'vote';
+  const invalidGlobal = await api(base, '/api/master/global-vote', { method: 'POST', token: master.token, body: {} });
+  assert.equal(invalidGlobal.status, 400);
+  const forbiddenGlobal = await api(base, '/api/master/global-vote', {
+    method: 'POST', token: spectator.token, body: { targetId: candidate.id },
+  });
+  assert.equal(forbiddenGlobal.status, 403);
+  const globalVote = await api(base, '/api/master/global-vote', {
+    method: 'POST', token: master.token, body: { targetId: candidate.id },
+  });
+  assert.equal(globalVote.status, 204, globalVote.text);
+  assert.equal(server.state.lastVoteResult?.global, true);
+  assert.equal(server.state.lastVoteResult?.eliminatedId, candidate.id);
 });
 
 test('les anciens audios de vengeance secrète ne sont pas servis', async (t) => {

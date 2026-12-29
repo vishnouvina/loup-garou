@@ -5,11 +5,12 @@ Une adaptation locale et non officielle du Loup-Garou de Thiercelieux. Le Mac h�
 ## Ce qui est inclus
 
 - QR code affiché sur le Mac pour rejoindre la partie depuis le même Wi-Fi.
-- Synchronisation temps réel par WebSocket, avec rechargement HTTP de secours.
+- Synchronisation temps réel par WebSocket, avec heartbeat, reconnexion et rechargement HTTP de secours.
 - Un seul écran maître : contrôles de partie et lecture audio. Les autres écrans restent des écrans publics ou des interfaces joueur.
 - Profils avec photo, code privé à 4 chiffres et journal privé.
 - Configuration du nombre de joueurs et des cartes, avec 15 cartes et des rôles spéciaux uniques par défaut.
 - Élection du maire avant la première nuit et départage des égalités du village par le maire vivant.
+- Vote individuel ou résultat global annoncé et confirmé par le maître après la discussion de table.
 - Moteur de règles côté serveur : Voleur, Cupidon, loups, Petite Fille, Voyante, Sorcière, Chasseur, votes et victoires.
 - Mode passe-téléphone pour jouer avec un seul appareil.
 - Narration publique reformulée par Mistral LLM et voix Mistral TTS, avec repli local si l’API est indisponible.

@@ -102,6 +102,50 @@ export function normalizeRoleCounts(counts: Record<RoleId, number>): Record<Role
   return normalized;
 }
 
+export function fitRoleCountsToPlayerCount(counts: Record<RoleId, number>, playerCount: number): Record<RoleId, number> {
+  const result = normalizeRoleCounts(counts);
+  const targetSize = playerCount + 2;
+  const deckSize = () => Object.values(result).reduce((sum, count) => sum + count, 0);
+  while (deckSize() > targetSize) {
+    if (result.villageois > 0) {
+      result.villageois -= 1;
+      continue;
+    }
+    if (result.loup > 1) {
+      result.loup -= 1;
+      continue;
+    }
+    const removable = [...ROLE_IDS].reverse().find((roleId) => roleId !== 'loup' && roleId !== 'villageois' && result[roleId] > 0);
+    if (!removable) break;
+    result[removable] -= 1;
+  }
+  while (deckSize() < targetSize) {
+    if (result.villageois < maxCountForRole('villageois')) {
+      result.villageois += 1;
+      continue;
+    }
+    if (result.loup < maxCountForRole('loup')) {
+      result.loup += 1;
+      continue;
+    }
+    break;
+  }
+  if (result.loup === 0) {
+    const donor = result.villageois > 0
+      ? 'villageois'
+      : [...ROLE_IDS].reverse().find((roleId) => roleId !== 'loup' && roleId !== 'villageois' && result[roleId] > 0);
+    if (donor) {
+      result[donor] -= 1;
+      result.loup += 1;
+    }
+  }
+  if (deckSize() > 0 && result.loup === deckSize()) {
+    result.loup -= 1;
+    result.villageois += 1;
+  }
+  return result;
+}
+
 export function roleList(): RoleDefinition[] {
   return ROLE_IDS.map((id) => ROLES[id]);
 }

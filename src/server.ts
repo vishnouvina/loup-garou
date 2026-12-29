@@ -18,6 +18,7 @@ export interface GameServerOptions {
   publicDir?: string;
   publicUrl?: string;
   random?: () => number;
+  heartbeatIntervalMs?: number;
   narratorFactory?: (onUpdate: () => void) => Narrator;
 }
 
@@ -35,6 +36,7 @@ export class GameServer {
   private readonly options: GameServerOptions;
   private readonly connections = new Map<string, number>();
   private mutationQueue: Promise<void> = Promise.resolve();
+  private heartbeatTimer: NodeJS.Timeout | null = null;
   private port = 3000;
 
   constructor(options: GameServerOptions = {}) {
@@ -97,6 +99,10 @@ export class GameServer {
   }
 
   async close(): Promise<void> {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
     for (const client of this.webSocketServer.clients) client.terminate();
     await new Promise<void>((resolve) => this.webSocketServer.close(() => resolve()));
     if (this.httpServer.listening) {
@@ -263,7 +269,8 @@ export class GameServer {
       sendState(res, client);
     }));
     this.app.post('/api/master/transfer', requireClient, requireMaster, route(async (req, res) => {
-      const targetId = typeof req.body?.clientId === 'string' ? req.body.clientId : null;
+      const targetId = req.body?.clientId;
+      if (typeof targetId !== 'string') throw new GameError('Choisissez un écran destinataire.', 400);
       await this.mutate(() => this.engine.setMaster(targetId));
       res.status(204).end();
     }));
@@ -281,6 +288,12 @@ export class GameServer {
     }));
     this.app.post('/api/master/village-tie-skip', requireClient, requireMaster, route(async (_req, res) => {
       await this.mutate(() => this.engine.masterSkipVillageTie());
+      res.status(204).end();
+    }));
+    this.app.post('/api/master/global-vote', requireClient, requireMaster, route(async (req, res) => {
+      const targetId = req.body?.targetId;
+      if (targetId !== null && typeof targetId !== 'string') throw new GameError('Choisissez un joueur vivant ou personne.', 400);
+      await this.mutate(() => this.engine.masterGlobalVote(targetId));
       res.status(204).end();
     }));
     this.app.post('/api/master/wolf-tie', requireClient, requireMaster, route(async (req, res) => {
@@ -426,12 +439,15 @@ export class GameServer {
     });
 
     this.webSocketServer.on('connection', (socket: WebSocket, _req: Request, client: Client) => {
-      const authenticated = socket as WebSocket & { clientId?: string };
+      const authenticated = socket as WebSocket & { clientId?: string; isAlive?: boolean };
       authenticated.clientId = client.id;
+      authenticated.isAlive = true;
       this.connections.set(client.id, (this.connections.get(client.id) ?? 0) + 1);
       if (!client.connected) this.engine.setClientConnected(client.id, true);
       socket.send(JSON.stringify(serializeForClient(this.state, client, this.engine)));
       socket.on('message', (data) => {
+        authenticated.isAlive = true;
+        client.lastSeen = new Date().toISOString();
         if (data.toString() === 'ping') socket.send('pong');
       });
       socket.on('close', () => {
@@ -445,6 +461,17 @@ export class GameServer {
       });
       socket.on('error', () => undefined);
     });
+    this.heartbeatTimer = setInterval(() => {
+      for (const socket of this.webSocketServer.clients) {
+        const authenticated = socket as WebSocket & { isAlive?: boolean };
+        if (authenticated.isAlive === false) {
+          socket.terminate();
+          continue;
+        }
+        authenticated.isAlive = false;
+      }
+    }, this.options.heartbeatIntervalMs ?? 30_000);
+    this.heartbeatTimer.unref();
   }
 }
 

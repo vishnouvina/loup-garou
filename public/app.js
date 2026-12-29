@@ -124,6 +124,8 @@ const ui = {
   thiefPick: null,
   witchHeal: null,
   witchPoison: null,
+  globalVoteTarget: null,
+  globalVoteChoiceMade: false,
 };
 
 const audioState = { unlocked: false, played: new Set(), chain: Promise.resolve(), context: null, currentStop: null };
@@ -453,6 +455,7 @@ function twoStepButton(label, onConfirm, opts = {}) {
   return h('button', {
     class: `btn ${opts.class || 'btn-ghost'}`,
     type: 'button',
+    disabled: Boolean(opts.disabled),
     onclick: async () => {
       if (!armed) {
         ui.confirm[key] = true;
@@ -1123,7 +1126,11 @@ function renderNightPanel() {
         h('span', { class: `chip ${potions.poison ? 'chip-wolf' : ''}` }, `Poison ${potions.poison ? 'plein' : 'vide'}`)));
       if (victims.length && potions.heal) {
         card.append(h('h3', {}, 'Guérir une victime de la nuit'));
-        card.append(pickGrid(victims, ui.witchHeal, (id) => { ui.witchHeal = ui.witchHeal === id ? null : id; render(); }));
+        card.append(pickGrid(victims, ui.witchHeal, (id) => {
+          ui.witchHeal = ui.witchHeal === id ? null : id;
+          if (ui.witchHeal === ui.witchPoison) ui.witchPoison = null;
+          render();
+        }));
       } else if (victims.length) {
         card.append(h('p', { class: 'note' }, `Victimes de la nuit : ${victims.map((p) => p.name).join(', ')}. Votre potion de guérison est déjà utilisée.`));
       } else {
@@ -1131,7 +1138,10 @@ function renderNightPanel() {
       }
       if (potions.poison) {
         card.append(h('h3', {}, 'Empoisonner (facultatif)'));
-        card.append(pickGrid(livingOthers(view), ui.witchPoison, (id) => { ui.witchPoison = ui.witchPoison === id ? null : id; render(); }));
+        card.append(pickGrid(livingOthers(view, { excludeIds: ui.witchHeal ? [ui.witchHeal] : [] }), ui.witchPoison, (id) => {
+          ui.witchPoison = ui.witchPoison === id ? null : id;
+          render();
+        }));
       }
       card.append(h('div', { class: 'btn-row' },
         h('button', {
@@ -1139,7 +1149,7 @@ function renderNightPanel() {
           onclick: () => sendNightAction({
             type: 'witch',
             healTargetId: potions.heal ? (ui.witchHeal || null) : null,
-            poisonTargetId: potions.poison ? (ui.witchPoison || null) : null,
+            poisonTargetId: potions.poison && ui.witchPoison !== ui.witchHeal ? ui.witchPoison : null,
           }),
         }, 'Appliquer mes choix'),
         h('button', {
@@ -1210,22 +1220,26 @@ function renderRevealPanel() {
     card.append(emptyState('En attente du dépouillement…'));
     return card;
   }
-  if (!result.eliminatedId) {
+  const eliminated = result.eliminatedId ? playerById(result.eliminatedId) : null;
+  if (result.global) {
+    card.append(h('p', {}, eliminated
+      ? `Le vote global désigne ${eliminated.name}.`
+      : 'Le vote global ne désigne personne. Personne ne quitte le village aujourd’hui.'));
+  } else if (!result.eliminatedId) {
     card.append(h('p', {}, result.tie ? 'Égalité des voix : personne ne quitte le village aujourd’hui.' : 'Aucune majorité : personne ne quitte le village aujourd’hui.'));
   } else {
-    const eliminated = playerById(result.eliminatedId);
     card.append(h('p', {}, h('strong', {}, eliminated ? eliminated.name : 'Un joueur'), ' a été désigné par le village.'));
-    if (result.tieBrokenByMayor) card.append(h('p', { class: 'note' }, 'Le maire a tranché entre les joueurs ex æquo.'));
-    if (eliminated && eliminated.revealedRole) {
-      card.append(h('p', { class: 'note' }, `Son rôle est révélé : `, h('strong', {}, eliminated.revealedRole.name), '.'));
-    }
+  }
+  if (result.tieBrokenByMayor) card.append(h('p', { class: 'note' }, 'Le maire a tranché entre les joueurs ex æquo.'));
+  if (eliminated && eliminated.revealedRole) {
+    card.append(h('p', { class: 'note' }, `Son rôle est révélé : `, h('strong', {}, eliminated.revealedRole.name), '.'));
   }
   const additionalDeaths = (result.deadIds || []).filter((id) => id !== result.eliminatedId);
   if (additionalDeaths.length) {
     card.append(h('p', { class: 'note note-wolf' }, ` Autres éliminations : ${additionalDeaths.map(playerName).join(', ')}.`));
   }
   const entries = Object.entries(result.votes || {});
-  if (entries.length) {
+  if (!result.global && entries.length) {
     const ul = h('ul', { class: 'vote-list' });
     for (const [voterId, targetId] of entries) ul.append(h('li', {}, `${playerName(voterId)} → ${playerName(targetId)}`));
     card.append(h('h3', {}, 'Détail des votes'), ul);
@@ -1391,6 +1405,36 @@ function renderAudioPanel() {
   return wrap;
 }
 
+function renderGlobalVotePanel(pub) {
+  const selected = ui.globalVoteTarget;
+  const selectedName = selected === 'none' ? 'personne' : selected ? playerName(selected) : null;
+  const choose = (value) => {
+    ui.globalVoteTarget = value;
+    ui.globalVoteChoiceMade = true;
+    ui.confirm.masterGlobalVote = false;
+    render();
+  };
+  const wrap = h('div', {},
+    h('h3', {}, 'Vote global de table'),
+    h('p', { class: 'note' }, `${pub.ballotCount} bulletin(s) individuel(s) reçu(s). Vous pouvez aussi annoncer le résultat décide autour de la table.`));
+  wrap.append(pickGrid(pub.players.filter((player) => player.alive), selected, choose));
+  wrap.append(h('div', { class: 'btn-row' },
+    h('button', {
+      class: `btn ${selected === 'none' ? 'btn-primary' : 'btn-ghost'}`,
+      type: 'button', onclick: () => choose('none'),
+    }, 'Personne'),
+    twoStepButton('Annoncer le résultat global', () => {
+      const targetId = selected === 'none' ? null : selected;
+      ui.globalVoteTarget = null;
+      ui.globalVoteChoiceMade = false;
+      return run(() => api('/api/master/global-vote', { method: 'POST', body: { targetId } }));
+    }, {
+      key: 'masterGlobalVote', class: 'btn-primary', disabled: !ui.globalVoteChoiceMade,
+      confirmLabel: `Confirmer : ${selectedName || 'choix invalide'} (${pub.ballotCount} bulletin(s))`,
+    })));
+  return wrap;
+}
+
 function renderMasterPanel() {
   if (!S || !S.you.isMaster) return null;
   const pub = S.public;
@@ -1423,10 +1467,14 @@ function renderMasterPanel() {
       controls.append(twoStepButton(advanceLabel(pub), () => run(() => api('/api/master/advance', { method: 'POST' })), {
         key: 'master.mayorAdvance', class: 'btn-primary', confirmLabel: `Confirmer avec ${pub.ballotCount} bulletin(s)`,
       }));
+    } else if (pub.phase === 'vote') {
+      controls.append(twoStepButton(advanceLabel(pub), () => run(() => api('/api/master/advance', { method: 'POST' })), {
+        key: 'master.voteAdvance', class: 'btn-primary', disabled: pub.villageTieCandidateIds.length > 0,
+        confirmLabel: `Confirmer avec ${pub.ballotCount} bulletin(s)`,
+      }));
     } else {
       controls.append(h('button', {
         class: 'btn btn-primary', type: 'button',
-        disabled: pub.phase === 'vote' && pub.villageTieCandidateIds.length > 0,
         onclick: () => run(() => api('/api/master/advance', { method: 'POST' })),
       }, advanceLabel(pub)));
     }
@@ -1447,6 +1495,10 @@ function renderMasterPanel() {
       tieRow);
   }
 
+  if (pub.phase === 'vote' && pub.villageTieCandidateIds.length === 0) {
+    card.append(renderGlobalVotePanel(pub));
+  }
+
   card.append(h('h3', {}, 'Transmission & réinitialisation'));
   const select = h('select', { class: 'input', 'aria-label': 'Écran destinataire du rôle de maître' },
     h('option', { value: '' }, '— Choisir un écran —'));
@@ -1458,8 +1510,8 @@ function renderMasterPanel() {
   card.append(h('div', { class: 'btn-row' },
     select,
     h('button', {
-      class: 'btn', type: 'button',
-      onclick: () => run(() => api('/api/master/transfer', { method: 'POST', body: { clientId: ui.form.transferTo || null } })),
+      class: 'btn', type: 'button', disabled: !ui.form.transferTo,
+      onclick: () => run(() => api('/api/master/transfer', { method: 'POST', body: { clientId: ui.form.transferTo } })),
     }, 'Transférer le rôle de maître')));
   card.append(h('div', { class: 'btn-row' },
     twoStepButton('Réinitialiser la partie', () => run(() => api('/api/master/restart', { method: 'POST' })), {

@@ -35,8 +35,12 @@ function migrateState(state: GameState): GameState {
     }, {});
   }
   for (const player of state.players) player.spyObservations ??= [];
+  for (const client of state.clients) client.lastSeen ??= client.createdAt ?? new Date().toISOString();
   state.villageTieCandidateIds ??= [];
-  if (state.lastVoteResult) state.lastVoteResult.tieBrokenByMayor ??= false;
+  if (state.lastVoteResult) {
+    state.lastVoteResult.tieBrokenByMayor ??= false;
+    state.lastVoteResult.global ??= false;
+  }
   const settings = state.settings as Partial<GameState['settings']>;
   state.settings = {
     revealRoleOnDeath: settings.revealRoleOnDeath ?? true,
