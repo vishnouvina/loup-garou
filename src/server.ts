@@ -433,6 +433,8 @@ export class GameServer {
         phase: publicState.phase,
         revision: this.state.revision,
         clients: publicState.clients,
+        players: publicState.players.length,
+        deckSize: publicState.deckSize,
         masterClientId: this.state.masterClientId,
         hasApiKey: Boolean(this.config.apiKey),
         llmModel: this.config.llmModel,

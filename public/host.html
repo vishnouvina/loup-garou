@@ -8,17 +8,19 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body class="host-body">
+  <h1 class="sr-only">Console du Mac — Loup-Garou de Thiercelieux</h1>
   <header class="topbar">
     <div class="brand">
       <span class="brand-title">Loup-Garou</span>
       <span class="brand-sub">Console du Mac hôte</span>
     </div>
     <div class="topbar-meta">
+      <span id="host-summary" class="chip">—</span>
       <span id="host-phase" class="chip">—</span>
       <span id="host-conn" class="conn-dot idle">Connexion…</span>
     </div>
   </header>
-  <main class="main host-grid">
+  <main class="main host-grid" aria-busy="false">
     <div id="host-banner" class="host-banner" hidden></div>
     <section class="card">
       <h2>Rejoindre la partie</h2>
@@ -45,7 +47,7 @@
       <p id="host-narrator-error" class="note note-error" hidden></p>
       <form id="host-settings" class="form-grid" autocomplete="off">
         <label>Clé API
-          <input id="set-apikey" type="password" autocomplete="new-password" placeholder="Jamais réaffichée">
+          <input id="set-apikey" class="input" type="password" autocomplete="new-password" placeholder="Jamais réaffichée">
         </label>
         <label>Modèle LLM
           <input id="set-llm" class="input" type="text" placeholder="Ex. mistral-small-latest">
@@ -68,7 +70,7 @@
       <button id="host-restart" class="btn btn-danger" type="button">Réinitialiser la partie</button>
     </section>
   </main>
-  <div id="toasts" class="toasts" aria-live="assertive"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
   <script src="/host.js" defer></script>
 </body>
 </html>

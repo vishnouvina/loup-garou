@@ -7,6 +7,9 @@ let statusCache = null;
 let joinUrl = '';
 let restartArmed = false;
 let restartTimer = null;
+let pendingMaster = null;
+let pendingMasterTimer = null;
+let clientsSignature = '';
 const dirtyFields = new Set();
 
 function el(id) {
@@ -17,7 +20,7 @@ function toast(message, kind = 'error') {
   const box = el('toasts');
   const node = document.createElement('div');
   node.className = `toast toast-${kind}`;
-  node.setAttribute('role', 'status');
+  node.setAttribute('role', kind === 'error' ? 'alert' : 'status');
   node.textContent = message;
   box.append(node);
   setTimeout(() => node.classList.add('toast-out'), 4200);
@@ -60,6 +63,10 @@ function showBanner(message) {
   banner.textContent = message;
 }
 
+function rerenderHost() {
+  if (statusCache) renderStatus(statusCache);
+}
+
 function renderStatus(data) {
   statusCache = data;
   joinUrl = data.joinUrl || '';
@@ -73,7 +80,24 @@ function renderStatus(data) {
   el('host-url').textContent = joinUrl || '—';
   el('host-open').href = joinUrl || '#';
   el('host-phase').textContent = `${PHASE_LABEL[data.phase] || data.phase} · rév. ${data.revision}`;
+  const summary = el('host-summary');
+  if (summary) {
+    summary.textContent = typeof data.players === 'number'
+      ? `${data.players} profil(s) · paquet de ${data.deckSize} cartes`
+      : '—';
+  }
 
+  const signature = JSON.stringify([data.phase, data.masterClientId, pendingMaster, data.clients]);
+  if (signature === clientsSignature) {
+    renderKeyStatus(data);
+    return;
+  }
+  clientsSignature = signature;
+  renderClients(data);
+  renderKeyStatus(data);
+}
+
+function renderClients(data) {
   const list = el('host-clients');
   list.replaceChildren();
   if (!data.clients || !data.clients.length) {
@@ -106,23 +130,6 @@ function renderStatus(data) {
     li.append(profile);
 
     const removeMaster = c.isMaster && data.phase !== 'lobby';
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `btn ${c.isMaster ? 'btn-ghost' : ''}`;
-    btn.disabled = removeMaster;
-    btn.textContent = c.isMaster ? (removeMaster ? 'Maître actif' : 'Retirer le maître') : 'Définir maître';
-    btn.addEventListener('click', async () => {
-      try {
-        await hostApi('/api/host/master', {
-          method: 'POST',
-          body: { clientId: c.isMaster ? null : c.id },
-        });
-        toast(c.isMaster ? 'Rôle de maître retiré.' : `${c.name} est maintenant l’écran maître.`, 'success');
-        poll();
-      } catch (err) {
-        toast(err.message);
-      }
-    });
     const deleteBtn = document.createElement('button');
     deleteBtn.type = 'button';
     deleteBtn.className = 'btn btn-danger';
@@ -138,10 +145,59 @@ function renderStatus(data) {
         toast(err.message);
       }
     });
-    li.append(btn, deleteBtn);
+    li.append(renderMasterButton(c, data), deleteBtn);
     list.append(li);
   }
+}
 
+function renderMasterButton(client, data) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `btn ${client.isMaster ? 'btn-ghost' : ''}`;
+  if (client.isMaster) {
+    const removeMaster = data.phase !== 'lobby';
+    btn.disabled = removeMaster;
+    btn.textContent = removeMaster ? 'Maître actif' : 'Retirer le maître';
+    if (removeMaster) {
+      btn.title = 'Le maître ne peut pas être retiré pendant une partie.';
+      return btn;
+    }
+    btn.addEventListener('click', async () => {
+      try {
+        await hostApi('/api/host/master', { method: 'POST', body: { clientId: null } });
+        toast('Rôle de maître retiré.', 'success');
+        poll();
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+    return btn;
+  }
+
+  const armed = pendingMaster === client.id;
+  btn.textContent = armed ? 'Confirmer ?' : 'Définir maître';
+  btn.addEventListener('click', async () => {
+    if (!armed) {
+      pendingMaster = client.id;
+      clearTimeout(pendingMasterTimer);
+      pendingMasterTimer = setTimeout(() => { pendingMaster = null; rerenderHost(); }, 4000);
+      rerenderHost();
+      return;
+    }
+    pendingMaster = null;
+    clearTimeout(pendingMasterTimer);
+    try {
+      await hostApi('/api/host/master', { method: 'POST', body: { clientId: client.id } });
+      toast(`${client.name} est maintenant l’écran maître.`, 'success');
+      poll();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+  return btn;
+}
+
+function renderKeyStatus(data) {
   el('host-key-status').textContent = data.hasApiKey
     ? 'Clé API configurée : la narration vocale en ligne est active.'
     : 'Aucune clé API : la narration utilisera la voix française de secours des écrans maître.';
