@@ -1,6 +1,15 @@
 import { randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { Player } from './types.js';
 
+export class ValidationError extends Error {
+  readonly statusCode = 400;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'ValidationError';
+  }
+}
+
 export function createId(): string {
   return randomBytes(16).toString('hex');
 }
@@ -49,16 +58,16 @@ export function buildPlayer(name: string, photo: string | null, pin: string): Pl
 }
 
 export function validateName(value: unknown, label = 'Le nom'): string {
-  if (typeof value !== 'string') throw new Error(`${label} est requis.`);
+  if (typeof value !== 'string') throw new ValidationError(`${label} est requis.`);
   const name = value.trim().replace(/\s+/g, ' ');
-  if (name.length < 2 || name.length > 24) throw new Error(`${label} doit contenir entre 2 et 24 caractères.`);
-  if (/[<>\u0000-\u001f]/.test(name)) throw new Error(`${label} contient des caractères invalides.`);
+  if (name.length < 2 || name.length > 24) throw new ValidationError(`${label} doit contenir entre 2 et 24 caractères.`);
+  if (/[<>\u0000-\u001f]/.test(name)) throw new ValidationError(`${label} contient des caractères invalides.`);
   return name;
 }
 
 export function validatePin(value: unknown): string {
   if (typeof value !== 'string' || !/^\d{4}$/.test(value)) {
-    throw new Error('Le code privé doit contenir exactement 4 chiffres.');
+    throw new ValidationError('Le code privé doit contenir exactement 4 chiffres.');
   }
   return value;
 }
@@ -66,8 +75,8 @@ export function validatePin(value: unknown): string {
 export function validatePhoto(value: unknown): string | null {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value !== 'string' || !/^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/=\s]+$/i.test(value)) {
-    throw new Error('La photo doit être une image JPEG, PNG ou WebP encodée en base64.');
+    throw new ValidationError('La photo doit être une image JPEG, PNG ou WebP encodée en base64.');
   }
-  if (value.length > 500_000) throw new Error('La photo est trop lourde (maximum environ 375 Ko).');
+  if (value.length > 500_000) throw new ValidationError('La photo est trop lourde (maximum environ 375 Ko).');
   return value;
 }

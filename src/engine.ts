@@ -411,7 +411,9 @@ export class GameEngine {
 
   submitHunterTarget(playerId: string, targetId: string | null): void {
     if (this.state.phase !== 'hunter' || !this.state.pendingHunters.includes(playerId)) {
-      throw new GameError('Ce Chasseur ne peut pas tirer maintenant.', 409);
+      throw new GameError(this.state.settings.revealRoleOnDeath
+        ? 'Ce Chasseur ne peut pas tirer maintenant.'
+        : 'Aucune action ne vous attend maintenant.', 409);
     }
     const hunter = this.requirePlayer(playerId);
     const target = targetId === null ? null : this.requirePlayer(targetId);
@@ -424,7 +426,9 @@ export class GameEngine {
       if (this.state.hunterReturn === 'vote' && this.state.lastVoteResult) {
         this.state.lastVoteResult.deadIds.push(...killed.filter((id) => !this.state.lastVoteResult?.deadIds.includes(id)));
       }
-      this.queueNarrative(`Un coup de feu déchire le silence. ${target.name} est éliminé.`, {
+      this.queueNarrative(this.state.settings.revealRoleOnDeath
+        ? `Un coup de feu déchire le silence. ${target.name} est éliminé.`
+        : `${target.name} est éliminé.`, {
         kind: 'dawn',
         facts: { eliminated: target.name, day: this.state.day },
       });
@@ -702,7 +706,9 @@ export class GameEngine {
     if (this.state.pendingHunters.length > 0) {
       this.state.phase = 'hunter';
       this.state.hunterReturn = 'vote';
-      this.queueNarrative('Avant de quitter le village, une dernière vengeance doit être accomplie.', {
+      this.queueNarrative(this.state.settings.revealRoleOnDeath
+        ? 'Avant de quitter le village, une dernière vengeance doit être accomplie.'
+        : 'Une action doit encore être résolue avant que le village ne continue.', {
         kind: 'vote',
         facts: { day: this.state.day },
       });
@@ -944,7 +950,9 @@ export class GameEngine {
     if (this.state.pendingHunters.length > 0) {
       this.state.phase = 'hunter';
       this.state.hunterReturn = 'night';
-      this.queueNarrative('Dans la nuit, une dernière vengeance attend son heure.', {
+      this.queueNarrative(this.state.settings.revealRoleOnDeath
+        ? 'Dans la nuit, une dernière vengeance attend son heure.'
+        : 'Une action doit encore être résolue avant que le village ne continue.', {
         kind: 'night',
         facts: { night: night.number },
       });

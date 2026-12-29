@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { GameEngine, createInitialState } from '../src/engine.js';
-import { serializeForClient } from '../src/serialize.js';
+import { serializeForClient, serializePublic } from '../src/serialize.js';
 import type { GameState, RoleId } from '../src/types.js';
 
 function setup(counts: Partial<Record<RoleId, number>>, playerCount = 6) {
@@ -219,6 +219,76 @@ test('les amoureux meurent en chaîne et le Chasseur peut venger sa mort', () =>
   assert.equal(wolf.alive, false);
   assert.equal(state.phase, 'game_over');
   assert.equal(state.winner, 'village');
+});
+
+test('la vengeance nocturne reste neutre quand le rôle du Chasseur est secret', () => {
+  const { state, engine } = setup({ chasseur: 1, cupidon: 1, loup: 1, petite_fille: 0, villageois: 3, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  state.settings.revealRoleOnDeath = false;
+  const hunter = playerByRole(state, 'chasseur');
+  const cupid = playerByRole(state, 'cupidon');
+  const wolf = playerByRole(state, 'loup');
+  const lover = state.players.find((player) => player.roleId === 'villageois');
+  assert.ok(lover);
+  engine.submitNightAction(cupid.id, { type: 'cupid', loverIds: [hunter.id, lover.id] });
+  engine.submitNightAction(wolf.id, { type: 'wolf', targetId: hunter.id });
+
+  assert.equal(state.phase, 'hunter');
+  const publicState = serializePublic(state);
+  assert.equal(publicState.phase, 'waiting');
+  assert.equal(publicState.night, null);
+  assert.deepEqual(publicState.pendingHunters, []);
+  assert.equal(publicState.narrative.at(-1)?.phase, 'waiting');
+  assert.equal(publicState.narrative.at(-1)?.text, 'Une action doit encore être résolue avant que le village ne continue.');
+  assert.equal(JSON.stringify(publicState).includes('Chasseur'), false);
+
+  const hunterClient = state.clients.find((client) => client.playerId === hunter.id);
+  assert.ok(hunterClient);
+  const hunterView = serializeForClient(state, hunterClient, engine);
+  assert.equal(hunterView.you.hunterPending, true);
+  assert.equal(hunterView.public.phase, 'waiting');
+  const otherPlayer = state.players.find((player) => player.id !== hunter.id);
+  assert.ok(otherPlayer);
+  assert.throws(() => engine.submitHunterTarget(otherPlayer.id, null), /Aucune action ne vous attend maintenant/);
+  const master = state.clients.find((client) => client.id !== hunterClient.id);
+  assert.ok(master);
+  engine.setMaster(master.id);
+  const masterView = serializeForClient(state, master, engine);
+  assert.equal(masterView.you.masterActionPending, true);
+  assert.equal(masterView.you.audioQueue.at(-1)?.text, 'Une action doit encore être résolue avant que le village ne continue.');
+
+  const shotTarget = state.players.find((player) => player.alive && player.roleId === 'villageois' && player.id !== lover.id);
+  assert.ok(shotTarget);
+  engine.submitHunterTarget(hunter.id, shotTarget.id);
+  assert.equal(state.phase, 'day');
+  assert.equal(shotTarget.alive, false);
+  assert.equal(state.narrative.some((item) => item.text === `${shotTarget.name} est éliminé.`), true);
+  assert.equal(state.narrative.some((item) => item.text.includes('coup de feu')), false);
+  assert.equal(JSON.stringify(serializePublic(state)).includes('Chasseur'), false);
+});
+
+test('la vengeance après un vote reste neutre quand le rôle du Chasseur est secret', () => {
+  const { state, engine } = setup({ chasseur: 1, cupidon: 0, loup: 1, petite_fille: 0, villageois: 4, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  state.settings.revealRoleOnDeath = false;
+  state.night = null;
+  state.phase = 'vote';
+  state.day = 2;
+  const hunter = playerByRole(state, 'chasseur');
+  const other = state.players.find((player) => player.id !== hunter.id);
+  assert.ok(other);
+  for (const voter of state.players) {
+    engine.submitVote(voter.id, voter.id === hunter.id ? other.id : hunter.id);
+  }
+
+  assert.equal(state.phase, 'hunter');
+  const publicState = serializePublic(state);
+  assert.equal(publicState.phase, 'waiting');
+  assert.equal(publicState.narrative.at(-1)?.phase, 'waiting');
+  assert.equal(publicState.narrative.at(-1)?.text, 'Une action doit encore être résolue avant que le village ne continue.');
+  assert.equal(JSON.stringify(publicState).includes('Chasseur'), false);
+  engine.submitHunterTarget(hunter.id, null);
+  assert.equal(state.phase, 'reveal');
 });
 
 test('sans maire, un vote égalitaire n’élimine personne', () => {

@@ -1,6 +1,6 @@
 'use strict';
 
-const PHASE_LABEL = { lobby: 'Salon', mayor: 'Élection du maire', night: 'Nuit', day: 'Jour', vote: 'Vote', reveal: 'Révélation', hunter: 'Le Chasseur', game_over: 'Fin de partie' };
+const PHASE_LABEL = { lobby: 'Salon', mayor: 'Élection du maire', night: 'Nuit', day: 'Jour', vote: 'Vote', reveal: 'Révélation', hunter: 'Le Chasseur', waiting: 'Résolution en cours', game_over: 'Fin de partie' };
 const MODEL_PATTERN = /^[a-zA-Z0-9._-]{1,80}$/;
 
 let statusCache = null;

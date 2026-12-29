@@ -37,10 +37,26 @@ test('la sérialisation sépare rôles, tokens et audio du maître', () => {
   assert.equal(publicJson.includes('audioFile'), false);
 
   state.settings.revealRoleOnDeath = false;
+  state.phase = 'hunter';
   state.pendingHunters = [first.id];
+  state.narrative.push({
+    id: 'c'.repeat(32), day: 1, phase: 'hunter', text: 'Le Chasseur doit tirer.', createdAt: new Date().toISOString(),
+    audioStatus: 'ready', audioFile: `${'c'.repeat(32)}.mp3`, playedBy: [],
+  });
   const hiddenHunter = serializeForClient(state, master, engine);
+  assert.equal(hiddenHunter.public.phase, 'waiting');
   assert.deepEqual(hiddenHunter.public.pendingHunters, []);
+  assert.equal(hiddenHunter.public.narrative.at(-1)?.phase, 'waiting');
+  assert.equal(hiddenHunter.public.narrative.at(-1)?.text, 'Une action doit encore être résolue avant que le village ne continue.');
   assert.equal(hiddenHunter.you.hunterPending, true);
+  assert.equal(hiddenHunter.you.masterActionPending, true);
+  assert.equal(hiddenHunter.you.audioQueue.at(-1)?.text, 'Une action doit encore être résolue avant que le village ne continue.');
+  assert.equal(hiddenHunter.you.audioQueue.at(-1)?.audioUrl, null);
+  assert.equal(hiddenHunter.you.audioQueue.at(-1)?.status, 'disabled');
+  const hiddenOther = serializeForClient(state, other, engine);
+  assert.equal(hiddenOther.public.phase, 'waiting');
+  assert.equal(hiddenOther.you.masterActionPending, false);
+  assert.equal(hiddenOther.you.hunterPending, false);
 });
 
 test('la nuit, la meute et les bulletins restent cachés pendant l’élection du maire', () => {

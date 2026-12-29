@@ -8,7 +8,7 @@ import { GameEngine, GameError } from './engine.js';
 import { MistralNarrator } from './narrator.js';
 import { roleList } from './roles.js';
 import { serializeForClient, serializePublic } from './serialize.js';
-import { createPin, validateName, validatePhoto, validatePin } from './security.js';
+import { createPin, ValidationError, validateName, validatePhoto, validatePin } from './security.js';
 import { LocalStorage, type AppConfig } from './storage.js';
 import type { Client, GameState, Narrator, NightAction, RoleId } from './types.js';
 import { ROLE_IDS } from './types.js';
@@ -323,7 +323,9 @@ export class GameServer {
 
     this.app.get('/api/narration/:id/audio', requireClient, requireMaster, route(async (req, res) => {
       const item = this.state.narrative.find((candidate) => candidate.id === req.params.id);
-      if (!item?.audioFile) throw new GameError('Audio introuvable.', 404);
+      if (!item?.audioFile || (!this.state.settings.revealRoleOnDeath && item.phase === 'hunter')) {
+        throw new GameError('Audio introuvable.', 404);
+      }
       const audio = this.storage.readAudio(item.audioFile);
       res.setHeader('Cache-Control', 'private, no-cache');
       res.type('audio/mpeg').send(audio);
@@ -344,13 +346,14 @@ export class GameServer {
         margin: 2,
         color: { dark: '#14251f', light: '#f3eedf' },
       });
+      const publicState = serializePublic(this.state);
       res.json({
         joinUrl,
         qrDataUrl,
         roomCode: this.state.roomCode,
-        phase: this.state.phase,
+        phase: publicState.phase,
         revision: this.state.revision,
-        clients: serializePublic(this.state).clients,
+        clients: publicState.clients,
         masterClientId: this.state.masterClientId,
         hasApiKey: Boolean(this.config.apiKey),
         llmModel: this.config.llmModel,
@@ -390,7 +393,7 @@ export class GameServer {
     this.app.use('/api', (_req, res) => res.status(404).json({ error: 'Route API introuvable.' }));
     this.app.use(express.static(this.options.publicDir ?? path.resolve(process.cwd(), 'public'), { index: 'index.html' }));
     this.app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
-      if (error instanceof GameError) {
+      if (error instanceof GameError || error instanceof ValidationError) {
         res.status(error.statusCode).json({ error: error.message });
         return;
       }

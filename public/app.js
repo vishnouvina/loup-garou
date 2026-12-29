@@ -94,7 +94,7 @@ const STEP_WAIT = {
   voyante: 'La Voyante lève le voile du destin…',
   sorciere: 'La Sorcière prépare ses deux fioles…',
 };
-const PHASE_LABEL = { lobby: 'Salon', mayor: 'Élection du maire', night: 'Nuit', day: 'Jour', vote: 'Vote', reveal: 'Révélation', hunter: 'Le Chasseur', game_over: 'Fin de partie' };
+const PHASE_LABEL = { lobby: 'Salon', mayor: 'Élection du maire', night: 'Nuit', day: 'Jour', vote: 'Vote', reveal: 'Révélation', hunter: 'Le Chasseur', waiting: 'Résolution en cours', game_over: 'Fin de partie' };
 const WINNER_LABEL = {
   village: 'Le village de Thiercelieux est sauvé !',
   loups: 'Les Loups-Garous l’emportent…',
@@ -927,6 +927,7 @@ function renderBanner() {
 }
 
 function renderActionPanel() {
+  if (activeView()?.hunterPending) return renderHunterPanel();
   switch (S.public.phase) {
     case 'mayor': return renderMayorPanel();
     case 'night': return renderNightPanel();
@@ -934,6 +935,7 @@ function renderActionPanel() {
     case 'vote': return renderVotePanel();
     case 'reveal': return renderRevealPanel();
     case 'hunter': return renderHunterPanel();
+    case 'waiting': return renderWaitingPanel();
     case 'game_over': return renderGameOverPanel();
     default: return null;
   }
@@ -1231,6 +1233,12 @@ function renderRevealPanel() {
   return card;
 }
 
+function renderWaitingPanel() {
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Résolution en cours'),
+    h('p', {}, 'Une action doit encore être résolue avant que le village ne continue.'));
+}
+
 function renderHunterPanel() {
   const pub = S.public;
   const view = activeView();
@@ -1404,6 +1412,12 @@ function renderMasterPanel() {
       for (const c of checks.filter((x) => !x.ok)) ul.append(h('li', { class: 'check-ko' }, `✗ ${c.label}`));
       card.append(h('p', { class: 'note' }, 'Pour lancer :'), ul);
     }
+  } else if (S.you.masterActionPending) {
+    controls.append(h('button', {
+      class: 'btn btn-primary', type: 'button',
+      onclick: () => run(() => api('/api/master/advance', { method: 'POST' })),
+    }, 'Passer l’action en attente'));
+    card.append(controls);
   } else if (['mayor', 'night', 'day', 'vote', 'reveal', 'hunter'].includes(pub.phase)) {
     if (pub.phase === 'mayor') {
       controls.append(twoStepButton(advanceLabel(pub), () => run(() => api('/api/master/advance', { method: 'POST' })), {

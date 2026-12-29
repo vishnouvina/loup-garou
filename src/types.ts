@@ -12,6 +12,7 @@ export const ROLE_IDS = [
 export type RoleId = (typeof ROLE_IDS)[number];
 export type Team = 'village' | 'loups';
 export type Phase = 'lobby' | 'mayor' | 'night' | 'day' | 'vote' | 'reveal' | 'hunter' | 'game_over';
+export type PublicPhase = Phase | 'waiting';
 export type NightStep = 'thief' | 'cupid' | 'loups' | 'voyante' | 'sorciere';
 export type Winner = 'village' | 'loups' | 'amoureux' | 'egalite';
 
@@ -175,10 +176,18 @@ export interface PublicClient {
   isMaster: boolean;
 }
 
+export interface PublicNarrativeItem {
+  id: string;
+  day: number;
+  phase: PublicPhase;
+  text: string;
+  createdAt: string;
+}
+
 export interface PublicState {
   revision: number;
   roomCode: string;
-  phase: Phase;
+  phase: PublicPhase;
   day: number;
   expectedPlayers: number;
   roleCounts: Record<RoleId, number>;
@@ -200,7 +209,7 @@ export interface PublicState {
   pendingHunters: string[];
   winner: Winner | null;
   settings: GameSettings;
-  narrative: Array<Pick<NarrativeItem, 'id' | 'day' | 'phase' | 'text' | 'createdAt'>>;
+  narrative: PublicNarrativeItem[];
   serverTime: string;
 }
 
@@ -236,6 +245,7 @@ export interface PrivateState extends PlayerPrivateView {
   clientId: string;
   clientName: string;
   isMaster: boolean;
+  masterActionPending: boolean;
   sharedPlayers: PlayerPrivateView[];
   wolfTieTargets: Array<{ targetId: string; targetName: string }>;
   audioQueue: Array<{ id: string; text: string; audioUrl: string | null; status: NarrativeItem['audioStatus'] }>;

@@ -124,6 +124,29 @@ test('les profils exigent le PIN et les secrets ne fuient pas dans les états', 
   assert.equal(state.text.includes(second.token), false);
 });
 
+test('les entrées invalides renvoient des erreurs 400 explicites', async (t) => {
+  const { dataDir, server, base } = await harness();
+  t.after(async () => { await server.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  const invalidSession = await api(base, '/api/session', {
+    method: 'POST', body: { roomCode: server.state.roomCode, name: 'x' },
+  });
+  assert.equal(invalidSession.status, 400);
+  const client = await join(base, server.state.roomCode, 'Écran valide');
+  const invalidName = await api(base, '/api/players', {
+    method: 'POST', token: client.token, body: { name: 'x', pin: '1234', photo: null },
+  });
+  assert.equal(invalidName.status, 400);
+  assert.match((invalidName.data as { error: string }).error, /2 et 24 caractères/);
+  const invalidPin = await api(base, '/api/players', {
+    method: 'POST', token: client.token, body: { name: 'Alice', pin: '12', photo: null },
+  });
+  assert.equal(invalidPin.status, 400);
+  const invalidPhoto = await api(base, '/api/players', {
+    method: 'POST', token: client.token, body: { name: 'Alice', pin: '1234', photo: 'not-an-image' },
+  });
+  assert.equal(invalidPhoto.status, 400);
+});
+
 test('le mode passe-téléphone permet une partie sans profil réclamé sans dévoiler les rôles', async (t) => {
   const { dataDir, server, base } = await harness();
   t.after(async () => { await server.close(); rmSync(dataDir, { recursive: true, force: true }); });
@@ -179,6 +202,26 @@ test('le mode passe-téléphone permet une partie sans profil réclamé sans dé
   assert.notEqual(spectatorData.public.night, null);
   assert.equal(spectatorData.public.mayorId, candidate.id);
   assert.equal(spectatorData.public.players.find((player) => player.id === candidate.id)?.isMayor, true);
+});
+
+test('les anciens audios de vengeance secrète ne sont pas servis', async (t) => {
+  const { dataDir, server, base } = await harness();
+  t.after(async () => { await server.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  const master = await join(base, server.state.roomCode, 'Écran maître');
+  await api(base, '/api/master/claim', { method: 'POST', token: master.token });
+  const id = 'd'.repeat(32);
+  server.storage.saveAudio(id, Buffer.from('test-audio'));
+  server.state.settings.revealRoleOnDeath = false;
+  server.state.narrative.push({
+    id, day: 1, phase: 'hunter', text: 'Le Chasseur doit tirer.', createdAt: new Date().toISOString(),
+    audioStatus: 'ready', audioFile: `${id}.mp3`, playedBy: [],
+  });
+  const hidden = await api(base, `/api/narration/${id}/audio`, { token: master.token });
+  assert.equal(hidden.status, 404);
+  server.state.settings.revealRoleOnDeath = true;
+  const revealed = await api(base, `/api/narration/${id}/audio`, { token: master.token });
+  assert.equal(revealed.status, 200);
+  assert.equal(revealed.text, 'test-audio');
 });
 
 test('la partie et la configuration survivent à un redémarrage du serveur', async (t) => {

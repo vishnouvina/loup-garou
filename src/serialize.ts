@@ -9,15 +9,17 @@ import type {
   Player,
   PlayerPrivateView,
   PrivateState,
+  PublicPhase,
   PublicState,
 } from './types.js';
 
 export function serializePublic(state: GameState): PublicState {
   const deckSize = Object.values(state.roleCounts).reduce((sum, count) => sum + count, 0);
+  const publicPhase: PublicPhase = state.phase === 'hunter' && !state.settings.revealRoleOnDeath ? 'waiting' : state.phase;
   return {
     revision: state.revision,
     roomCode: state.roomCode,
-    phase: state.phase,
+    phase: publicPhase,
     day: state.day,
     expectedPlayers: state.expectedPlayers,
     roleCounts: { ...state.roleCounts },
@@ -51,7 +53,7 @@ export function serializePublic(state: GameState): PublicState {
     mayorRound: state.mayorRound,
     mayorCandidateIds: [...state.mayorCandidateIds],
     mayorResults: state.mayorResults.map((result) => ({ ...result, votes: {}, voteCounts: { ...result.voteCounts }, candidateIds: [...result.candidateIds] })),
-    night: state.night && state.phase !== 'mayor' ? { number: state.night.number, step: state.night.step } : null,
+    night: state.night && publicPhase !== 'mayor' && publicPhase !== 'waiting' ? { number: state.night.number, step: state.night.step } : null,
     votes: state.phase === 'vote' || state.phase === 'mayor' ? {} : { ...state.votes },
     ballotCount: Object.keys(state.votes).length,
     villageTieCandidateIds: [...state.villageTieCandidateIds],
@@ -60,7 +62,16 @@ export function serializePublic(state: GameState): PublicState {
     pendingHunters: state.settings.revealRoleOnDeath ? [...state.pendingHunters] : [],
     winner: state.winner,
     settings: { ...state.settings },
-    narrative: state.narrative.map(({ id, day, phase, text, createdAt }) => ({ id, day, phase, text, createdAt })),
+    narrative: state.narrative.map((item) => {
+      const hidden = !state.settings.revealRoleOnDeath && item.phase === 'hunter';
+      return {
+        id: item.id,
+        day: item.day,
+        phase: hidden ? 'waiting' : item.phase,
+        text: hidden ? 'Une action doit encore être résolue avant que le village ne continue.' : item.text,
+        createdAt: item.createdAt,
+      };
+    }),
     serverTime: new Date().toISOString(),
   };
 }
@@ -140,6 +151,7 @@ export function serializeForClient(state: GameState, client: Client, engine: Gam
     clientId: client.id,
     clientName: client.name,
     isMaster,
+    masterActionPending: isMaster && state.phase === 'hunter' && !state.settings.revealRoleOnDeath,
     sharedPlayers: isMaster && state.settings.sharedScreenMode
       ? state.players.map((candidate) => serializePlayerPrivate(state, candidate, engine))
       : [],
@@ -148,12 +160,15 @@ export function serializeForClient(state: GameState, client: Client, engine: Gam
       ? state.narrative
           .filter((item) => !item.playedBy.includes(client.id))
           .slice(-12)
-          .map((item) => ({
-            id: item.id,
-            text: item.text,
-            status: item.audioStatus,
-            audioUrl: item.audioStatus === 'ready' ? `/api/narration/${item.id}/audio` : null,
-          }))
+          .map((item) => {
+            const hidden = !state.settings.revealRoleOnDeath && item.phase === 'hunter';
+            return {
+              id: item.id,
+              text: hidden ? 'Une action doit encore être résolue avant que le village ne continue.' : item.text,
+              status: hidden ? 'disabled' : item.audioStatus,
+              audioUrl: !hidden && item.audioStatus === 'ready' ? `/api/narration/${item.id}/audio` : null,
+            };
+          })
       : [],
   };
   return { public: serializePublic(state), you };
