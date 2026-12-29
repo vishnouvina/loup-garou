@@ -1,0 +1,699 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { GameEngine, GameError, createInitialState } from '../src/engine.js';
+import { serializeForClient, serializePublic } from '../src/serialize.js';
+import { normalizeRoleCounts } from '../src/roles.js';
+import type { GameState, NightAction, RoleId } from '../src/types.js';
+
+async function setup(counts: Partial<Record<RoleId, number>>, playerCount = 6) {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state, undefined, () => 0.42);
+  engine.setExpectedPlayers(playerCount);
+  const fullCounts = Object.fromEntries(Object.entries({ ...state.roleCounts, ...counts })) as GameState['roleCounts'];
+  for (const [roleId, count] of Object.entries(fullCounts)) {
+    engine.setRoleCount(roleId as RoleId, count as number);
+  }
+  const pins: Record<string, string> = {};
+  for (let index = 0; index < playerCount; index += 1) {
+    const pin = `000${index}`.slice(-4);
+    const player = await engine.addPlayer(`Joueur ${index + 1}`, null, pin);
+    const client = engine.addClient(`Écran ${index + 1}`);
+    await engine.claimPlayer(client.id, player.id, pin);
+    pins[player.id] = pin;
+  }
+  return { state, engine, pins };
+}
+
+function playerByRole(state: GameState, roleId: RoleId) {
+  const player = state.players.find((candidate) => candidate.roleId === roleId);
+  assert.ok(player, `Rôle ${roleId} absent`);
+  return player;
+}
+
+function startGameAndElectMayor(state: GameState, engine: GameEngine): void {
+  engine.startGame();
+  assert.equal(state.phase, 'mayor');
+  const candidate = state.players[0];
+  const other = state.players[1];
+  assert.ok(candidate && other);
+  for (const voter of state.players) {
+    engine.submitMayorVote(voter.id, voter.id === candidate.id ? other.id : candidate.id);
+  }
+  assert.equal(state.mayorId, candidate.id);
+  assert.equal(state.phase, 'night');
+}
+
+test('le maître ne peut pas être retiré pendant une partie', async () => {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state);
+  const master = engine.addClient('Maître');
+  engine.setMaster(master.id);
+  state.phase = 'mayor';
+  assert.throws(() => engine.setMaster(null), /doit rester désigné/);
+  assert.equal(state.masterClientId, master.id);
+});
+
+test('le maître ne peut pas être transféré à un écran hors ligne pendant une partie', () => {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state);
+  const master = engine.addClient('Maître');
+  const offline = engine.addClient('Hors ligne');
+  engine.setMaster(master.id);
+  engine.setClientConnected(offline.id, false);
+  state.phase = 'night';
+  assert.throws(() => engine.setMaster(offline.id), /doit être connecté/);
+  assert.equal(state.masterClientId, master.id);
+  state.phase = 'lobby';
+  assert.doesNotThrow(() => engine.setMaster(offline.id));
+});
+
+test('le redémarrage ajuste le paquet au nombre de profils', async () => {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state);
+  engine.setSettings({ sharedScreenMode: true });
+  for (let index = 0; index < 6; index += 1) await engine.addPlayer(`Joueur ${index}`, null, '1234');
+  engine.restart();
+  assert.equal(state.expectedPlayers, 6);
+  assert.equal(Object.values(state.roleCounts).reduce((sum, count) => sum + count, 0), 8);
+  assert.ok(state.roleCounts.villageois >= 2);
+  assert.ok(state.roleCounts.chasseur + state.roleCounts.cupidon + state.roleCounts.petite_fille + state.roleCounts.sorciere + state.roleCounts.voleur + state.roleCounts.voyante > 0);
+  assert.doesNotThrow(() => engine.startGame());
+  assert.equal(state.phase, 'mayor');
+});
+
+test('le redémarrage conserve au moins un loup et un joueur du village', async () => {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state);
+  engine.setSettings({ sharedScreenMode: true });
+  state.roleCounts = { chasseur: 0, cupidon: 0, loup: 18, petite_fille: 0, villageois: 1, sorciere: 0, voleur: 0, voyante: 0 };
+  for (let index = 0; index < 6; index += 1) await engine.addPlayer(`Joueur ${index}`, null, '1234');
+  engine.restart();
+  assert.equal(Object.values(state.roleCounts).reduce((sum, count) => sum + count, 0), 8);
+  assert.ok(state.roleCounts.loup > 0);
+  assert.ok(state.roleCounts.loup < 8);
+  assert.doesNotThrow(() => engine.startGame());
+});
+
+test('la distribution par défaut contient 15 cartes avec des rôles spéciaux uniques', async () => {
+  const state = createInitialState('TEST');
+  assert.equal(Object.values(state.roleCounts).reduce((sum, count) => sum + count, 0), 15);
+  assert.equal(state.roleCounts.cupidon, 1);
+  assert.equal(state.roleCounts.voleur, 1);
+  assert.equal(state.roleCounts.villageois, 7);
+});
+
+test('seuls les Loups-Garous et les Villageois peuvent être empilés', async () => {
+  const engine = new GameEngine(createInitialState('TEST'));
+  assert.throws(() => engine.setRoleCount('cupidon', 2), /une seule carte/);
+  assert.throws(() => engine.setRoleCount('sorciere', 2), /une seule carte/);
+  engine.setRoleCount('loup', 3);
+  engine.setRoleCount('villageois', 8);
+  assert.equal(engine.state.roleCounts.loup, 3);
+  assert.equal(engine.state.roleCounts.villageois, 8);
+});
+
+test('la normalisation convertit les excès en loups si les Villageois sont plafonnés', () => {
+  const normalized = normalizeRoleCounts({ chasseur: 0, cupidon: 2, loup: 0, petite_fille: 0, villageois: 18, sorciere: 0, voleur: 0, voyante: 0 });
+  assert.equal(normalized.cupidon, 1);
+  assert.equal(normalized.villageois, 18);
+  assert.equal(normalized.loup, 1);
+  assert.equal(Object.values(normalized).reduce((sum, count) => sum + count, 0), 20);
+});
+
+test('le maire est élu avant la première nuit et un second tour peut le départager', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 });
+  engine.startGame();
+  assert.equal(state.phase, 'mayor');
+  const [first, second, third, fourth, fifth, sixth] = state.players;
+  assert.ok(first && second && third && fourth && fifth && sixth);
+  const firstRound = [second.id, first.id, first.id, second.id, first.id, second.id];
+  state.players.forEach((player, index) => engine.submitMayorVote(player.id, firstRound[index]!));
+  assert.equal(state.phase, 'mayor');
+  assert.equal(state.mayorRound, 2);
+  assert.deepEqual(new Set(state.mayorCandidateIds), new Set([first.id, second.id]));
+  const secondRound = [second.id, first.id, first.id, first.id, first.id, first.id];
+  state.players.forEach((player, index) => engine.submitMayorVote(player.id, secondRound[index]!));
+  assert.equal(state.mayorId, first.id);
+  assert.equal(state.phase, 'night');
+  assert.equal(state.mayorResults.length, 2);
+  assert.equal(state.mayorResults[0]?.tie, true);
+  assert.equal(state.mayorResults[1]?.mayorId, first.id);
+});
+
+test('deux égalités à l’élection du maire commencent la nuit sans maire', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 });
+  engine.startGame();
+  const [first, second, third, fourth, fifth, sixth] = state.players;
+  assert.ok(first && second && third && fourth && fifth && sixth);
+  const ballots = [second.id, first.id, first.id, second.id, first.id, second.id];
+  state.players.forEach((player, index) => engine.submitMayorVote(player.id, ballots[index]!));
+  assert.equal(state.mayorRound, 2);
+  state.players.forEach((player, index) => engine.submitMayorVote(player.id, ballots[index]!));
+  assert.equal(state.mayorId, null);
+  assert.equal(state.phase, 'night');
+  assert.equal(state.mayorResults.length, 2);
+});
+
+test('le maire vivant tranche une égalité du vote du village', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  state.night = null;
+  state.phase = 'vote';
+  state.day = 2;
+  const [mayor, first, second, third, fourth, fifth] = state.players;
+  assert.ok(mayor && first && second && third && fourth && fifth);
+  const ballots = [first.id, second.id, first.id, second.id, first.id, second.id];
+  state.players.forEach((player, index) => engine.submitVote(player.id, ballots[index]!));
+  assert.equal(state.phase, 'vote');
+  assert.deepEqual(new Set(state.villageTieCandidateIds), new Set([first.id, second.id]));
+  assert.throws(() => engine.submitVillageTieBreak(first.id, first.id), /Seul le maire/);
+  assert.throws(() => engine.submitVillageTieBreak(mayor.id, mayor.id), /s’éliminer lui-même/);
+  engine.submitVillageTieBreak(mayor.id, second.id);
+  assert.equal(second.alive, false);
+  assert.equal(state.lastVoteResult?.eliminatedId, second.id);
+  assert.equal(state.lastVoteResult?.tie, true);
+  assert.equal(state.lastVoteResult?.tieBrokenByMayor, true);
+  assert.deepEqual(state.villageTieCandidateIds, []);
+});
+
+test('le maître peut clore une égalité sans élimination si le maire ne répond pas', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  state.night = null;
+  state.phase = 'vote';
+  state.day = 2;
+  const [mayor, first, second, third, fourth, fifth] = state.players;
+  assert.ok(mayor && first && second && third && fourth && fifth);
+  const ballots = [first.id, second.id, first.id, second.id, first.id, second.id];
+  state.players.forEach((player, index) => engine.submitVote(player.id, ballots[index]!));
+  assert.equal(state.villageTieCandidateIds.length, 2);
+  engine.masterSkipVillageTie();
+  assert.equal(state.lastVoteResult?.eliminatedId, null);
+  assert.equal(state.lastVoteResult?.tie, true);
+  assert.deepEqual(state.villageTieCandidateIds, []);
+  assert.notEqual(state.phase, 'vote');
+  assert.ok(state.players.every((player) => player.alive));
+});
+
+test('un maire éliminé ne tranche pas et laisse le vote sans élimination', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const mayor = state.players[0];
+  assert.ok(mayor);
+  mayor.alive = false;
+  state.night = null;
+  state.phase = 'vote';
+  state.day = 2;
+  const living = state.players.filter((player) => player.alive);
+  const [first, second, third, fourth] = living;
+  assert.ok(first && second && third && fourth);
+  engine.submitVote(first.id, second.id);
+  engine.submitVote(second.id, first.id);
+  engine.submitVote(third.id, second.id);
+  engine.submitVote(fourth.id, first.id);
+  engine.masterAdvance();
+  assert.equal(state.lastVoteResult?.eliminatedId, null);
+  assert.equal(state.lastVoteResult?.tie, true);
+  assert.equal(state.lastVoteResult?.tieBrokenByMayor, false);
+});
+
+test('une nuit simple résout les loups, la Voyante et la Sorcière automatiquement', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 3, sorciere: 1, voleur: 0, voyante: 1 });
+  startGameAndElectMayor(state, engine);
+  assert.equal(state.phase, 'night');
+  assert.equal(state.night?.step, 'loups');
+
+  const wolf = playerByRole(state, 'loup');
+  const seer = playerByRole(state, 'voyante');
+  const witch = playerByRole(state, 'sorciere');
+  const victim = state.players.find((player) => player.roleId === 'villageois');
+  assert.ok(victim);
+
+  engine.submitNightAction(wolf.id, { type: 'wolf', targetId: victim.id });
+  assert.equal(state.night?.step, 'voyante');
+  engine.submitNightAction(seer.id, { type: 'seer', targetId: wolf.id });
+  assert.equal(state.night?.step, 'sorciere');
+  assert.match(seer.privateNotes.at(-1)?.text ?? '', /Loup-Garou/);
+  engine.submitNightAction(witch.id, { type: 'witch', healTargetId: null, poisonTargetId: null });
+
+  assert.equal(state.phase, 'day');
+  assert.equal(victim.alive, false);
+  assert.deepEqual(state.lastNightDeadIds, [victim.id]);
+  assert.match(state.narrative.at(-1)?.text ?? '', /Simple Villageois/);
+});
+
+test('la potion de guérison sauvegarde la cible des loups', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 4, sorciere: 1, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const wolf = playerByRole(state, 'loup');
+  const witch = playerByRole(state, 'sorciere');
+  const victim = state.players.find((player) => player.roleId === 'villageois');
+  assert.ok(victim);
+  engine.submitNightAction(wolf.id, { type: 'wolf', targetId: victim.id });
+  assert.equal(state.night?.step, 'sorciere');
+  engine.submitNightAction(witch.id, { type: 'witch', healTargetId: victim.id, poisonTargetId: null });
+  assert.equal(state.phase, 'day');
+  assert.equal(victim.alive, true);
+  assert.equal(witch.potions.heal, false);
+  assert.equal(state.lastNightDeadIds.length, 0);
+});
+
+test('les amoureux meurent en chaîne et le Chasseur peut venger sa mort', async () => {
+  const { state, engine } = await setup({ chasseur: 1, cupidon: 1, loup: 1, petite_fille: 0, villageois: 3, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  assert.equal(state.night?.step, 'cupid');
+  const cupid = playerByRole(state, 'cupidon');
+  const hunter = playerByRole(state, 'chasseur');
+  const lover = state.players.find((player) => player.roleId === 'villageois');
+  const wolf = playerByRole(state, 'loup');
+  assert.ok(lover);
+  engine.submitNightAction(cupid.id, { type: 'cupid', loverIds: [hunter.id, lover.id] });
+  assert.equal(state.night?.step, 'loups');
+  engine.submitNightAction(wolf.id, { type: 'wolf', targetId: hunter.id });
+
+  assert.equal(state.phase, 'hunter');
+  assert.equal(hunter.alive, false);
+  assert.equal(lover.alive, false);
+  assert.deepEqual(state.pendingHunters, [hunter.id]);
+  engine.submitHunterTarget(hunter.id, wolf.id);
+  assert.equal(wolf.alive, false);
+  assert.equal(state.phase, 'game_over');
+  assert.equal(state.winner, 'village');
+});
+
+test('la vengeance nocturne reste neutre quand le rôle du Chasseur est secret', async () => {
+  const { state, engine } = await setup({ chasseur: 1, cupidon: 1, loup: 1, petite_fille: 0, villageois: 3, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  state.settings.revealRoleOnDeath = false;
+  const hunter = playerByRole(state, 'chasseur');
+  const cupid = playerByRole(state, 'cupidon');
+  const wolf = playerByRole(state, 'loup');
+  const lover = state.players.find((player) => player.roleId === 'villageois');
+  assert.ok(lover);
+  engine.submitNightAction(cupid.id, { type: 'cupid', loverIds: [hunter.id, lover.id] });
+  engine.submitNightAction(wolf.id, { type: 'wolf', targetId: hunter.id });
+
+  assert.equal(state.phase, 'hunter');
+  const publicState = serializePublic(state);
+  assert.equal(publicState.phase, 'waiting');
+  assert.equal(publicState.night, null);
+  assert.deepEqual(publicState.pendingHunters, []);
+  assert.equal(publicState.narrative.at(-1)?.phase, 'waiting');
+  assert.equal(publicState.narrative.at(-1)?.text, 'Une action doit encore être résolue avant que le village ne continue.');
+  assert.equal(JSON.stringify(publicState).includes('Chasseur'), false);
+
+  const hunterClient = state.clients.find((client) => client.playerId === hunter.id);
+  assert.ok(hunterClient);
+  const hunterView = serializeForClient(state, hunterClient, engine);
+  assert.equal(hunterView.you.hunterPending, true);
+  assert.equal(hunterView.public.phase, 'waiting');
+  const otherPlayer = state.players.find((player) => player.id !== hunter.id);
+  assert.ok(otherPlayer);
+  assert.throws(() => engine.submitHunterTarget(otherPlayer.id, null), /Aucune action ne vous attend maintenant/);
+  const master = state.clients.find((client) => client.id !== hunterClient.id);
+  assert.ok(master);
+  engine.setMaster(master.id);
+  const masterView = serializeForClient(state, master, engine);
+  assert.equal(masterView.you.masterActionPending, true);
+  assert.equal(masterView.you.audioQueue.at(-1)?.text, 'Une action doit encore être résolue avant que le village ne continue.');
+
+  const shotTarget = state.players.find((player) => player.alive && player.roleId === 'villageois' && player.id !== lover.id);
+  assert.ok(shotTarget);
+  engine.submitHunterTarget(hunter.id, shotTarget.id);
+  assert.equal(state.phase, 'day');
+  assert.equal(shotTarget.alive, false);
+  assert.equal(state.narrative.some((item) => item.text === `${shotTarget.name} est éliminé.`), true);
+  assert.equal(state.narrative.some((item) => item.text.includes('coup de feu')), false);
+  assert.equal(JSON.stringify(serializePublic(state)).includes('Chasseur'), false);
+});
+
+test('la vengeance après un vote reste neutre quand le rôle du Chasseur est secret', async () => {
+  const { state, engine } = await setup({ chasseur: 1, cupidon: 0, loup: 1, petite_fille: 0, villageois: 4, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  state.settings.revealRoleOnDeath = false;
+  state.night = null;
+  state.phase = 'vote';
+  state.day = 2;
+  const hunter = playerByRole(state, 'chasseur');
+  const other = state.players.find((player) => player.id !== hunter.id);
+  assert.ok(other);
+  for (const voter of state.players) {
+    engine.submitVote(voter.id, voter.id === hunter.id ? other.id : hunter.id);
+  }
+
+  assert.equal(state.phase, 'hunter');
+  const publicState = serializePublic(state);
+  assert.equal(publicState.phase, 'waiting');
+  assert.equal(publicState.narrative.at(-1)?.phase, 'waiting');
+  assert.equal(publicState.narrative.at(-1)?.text, 'Une action doit encore être résolue avant que le village ne continue.');
+  assert.equal(JSON.stringify(publicState).includes('Chasseur'), false);
+  engine.submitHunterTarget(hunter.id, null);
+  assert.equal(state.phase, 'reveal');
+});
+
+test('le maître peut annoncer une élimination globale sans bulletins individuels', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  state.night = null;
+  state.phase = 'vote';
+  state.day = 2;
+  const target = state.players[2];
+  const first = state.players[0];
+  const second = state.players[1];
+  assert.ok(target && first && second);
+  engine.submitVote(first.id, second.id);
+  engine.submitVote(second.id, target.id);
+  engine.masterGlobalVote(target.id);
+  assert.equal(target.alive, false);
+  assert.equal(state.phase, 'reveal');
+  assert.equal(state.lastVoteResult?.global, true);
+  assert.equal(state.lastVoteResult?.eliminatedId, target.id);
+  assert.deepEqual(state.lastVoteResult?.votes, {});
+  assert.deepEqual(state.votes, {});
+  assert.deepEqual(serializePublic(state).votes, {});
+  assert.equal(serializePublic(state).ballotCount, 0);
+  assert.match(state.narrative.at(-1)?.text ?? '', /Le vote global désigne/);
+});
+
+test('le maître peut annoncer un vote global sans élimination', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  state.night = null;
+  state.phase = 'vote';
+  state.day = 2;
+  engine.masterGlobalVote(null);
+  assert.equal(state.phase, 'reveal');
+  assert.equal(state.lastVoteResult?.global, true);
+  assert.equal(state.lastVoteResult?.eliminatedId, null);
+  assert.ok(state.players.every((player) => player.alive));
+  assert.match(state.narrative.at(-1)?.text ?? '', /Le vote global ne désigne personne/);
+});
+
+test('sans maire, un vote égalitaire n’élimine personne', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 });
+  state.phase = 'vote';
+  state.day = 2;
+  const [first, second, third, fourth] = state.players;
+  assert.ok(first && second && third && fourth);
+  engine.submitVote(first.id, second.id);
+  engine.submitVote(second.id, first.id);
+  engine.submitVote(third.id, fourth.id);
+  engine.submitVote(fourth.id, third.id);
+  engine.masterAdvance();
+  assert.equal(state.lastVoteResult?.tie, true);
+  assert.equal(state.lastVoteResult?.eliminatedId, null);
+  assert.ok(state.players.every((player) => player.alive));
+});
+
+test('la Petite Fille ouvre et ferme les yeux sans suspect ni mort dédiée', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 1, villageois: 4, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const wolf = playerByRole(state, 'loup');
+  const girl = playerByRole(state, 'petite_fille');
+  const victim = state.players.find((player) => player.roleId === 'villageois');
+  assert.ok(victim);
+  engine.submitNightAction(girl.id, { type: 'spy', enabled: true });
+  engine.submitNightAction(girl.id, { type: 'spy', enabled: false });
+  engine.submitNightAction(girl.id, { type: 'spy', enabled: true });
+  engine.submitNightAction(wolf.id, { type: 'wolf', targetId: victim.id });
+  assert.equal(state.phase, 'day');
+  assert.equal(victim.alive, false);
+  assert.equal(girl.alive, true);
+  assert.match(girl.privateNotes.at(-1)?.text ?? '', new RegExp(victim.name));
+});
+
+test('la Petite Fille voit les votes en direct et conserve ce déjà vu en fermant les yeux', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 2, petite_fille: 1, villageois: 3, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const wolves = state.players.filter((player) => player.roleId === 'loup');
+  const girl = playerByRole(state, 'petite_fille');
+  const victims = state.players.filter((player) => player.roleId === 'villageois').slice(0, 2);
+  const client = state.clients.find((candidate) => candidate.playerId === girl.id);
+  assert.ok(client);
+  engine.submitNightAction(wolves[0]!.id, { type: 'wolf', targetId: victims[0]!.id });
+  engine.submitNightAction(girl.id, { type: 'spy', enabled: true });
+
+  let view = serializeForClient(state, client, engine).you;
+  assert.equal(view.spyEnabled, true);
+  assert.equal(view.wolfVotes.length, 1);
+  assert.equal(view.spyObservations.length, 1);
+  engine.submitNightAction(girl.id, { type: 'spy', enabled: false });
+  view = serializeForClient(state, client, engine).you;
+  assert.equal(view.spyEnabled, false);
+  assert.equal(view.spyObservations.length, 1);
+
+  engine.submitNightAction(wolves[1]!.id, { type: 'wolf', targetId: victims[1]!.id });
+  view = serializeForClient(state, client, engine).you;
+  assert.equal(view.spyObservations.length, 1);
+  engine.resolveWolfTie(victims[1]!.id);
+  assert.equal(girl.alive, true);
+  assert.match(girl.privateNotes.at(-1)?.text ?? '', new RegExp(victims[0]!.name));
+});
+
+test('le Voleur échange réellement sa carte avec une carte écartée', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 1, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const thief = playerByRole(state, 'voleur');
+  const extraRole = state.night?.extraCardRoleIds[0];
+  assert.ok(extraRole);
+  engine.submitNightAction(thief.id, { type: 'thief', keep: false, extraIndex: 0 });
+  assert.equal(thief.roleId, extraRole);
+  assert.equal(state.night?.extraCardRoleIds[0], 'voleur');
+});
+
+test('la révélation des rôles désactivée reste secrète dans le récit de vote', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  state.night = null;
+  state.phase = 'vote';
+  state.day = 2;
+  state.settings.revealRoleOnDeath = false;
+  const victim = state.players.find((player) => player.roleId === 'villageois');
+  const wolf = playerByRole(state, 'loup');
+  assert.ok(victim);
+  for (const voter of state.players) {
+    engine.submitVote(voter.id, voter.id === victim.id ? wolf.id : victim.id);
+  }
+  assert.equal(state.phase, 'reveal');
+  assert.equal(victim.alive, false);
+  assert.doesNotMatch(state.narrative.at(-1)?.text ?? '', /Simple Villageois/);
+});
+
+test('un loup ne peut pas voter deux fois pendant que sa meute délibère', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 2, petite_fille: 0, villageois: 4, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const wolves = state.players.filter((player) => player.roleId === 'loup');
+  const victims = state.players.filter((player) => player.roleId === 'villageois').slice(0, 2);
+  engine.submitNightAction(wolves[0]!.id, { type: 'wolf', targetId: victims[0]!.id });
+  const revision = state.revision;
+  assert.throws(() => engine.submitNightAction(wolves[0]!.id, { type: 'wolf', targetId: victims[1]!.id }), /Action déjà soumise/);
+  assert.equal(state.revision, revision);
+  assert.equal(state.night?.actions[wolves[0]!.id]?.type, 'wolf');
+  engine.submitNightAction(wolves[1]!.id, { type: 'wolf', targetId: victims[0]!.id });
+  assert.equal(victims[0]!.alive, false);
+});
+
+test('la Petite Fille ne bloque pas la résolution du vote des loups', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 1, villageois: 4, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const wolf = playerByRole(state, 'loup');
+  const girl = playerByRole(state, 'petite_fille');
+  const victim = state.players.find((player) => player.roleId === 'villageois');
+  assert.ok(victim);
+  engine.submitNightAction(wolf.id, { type: 'wolf', targetId: victim.id });
+  assert.equal(state.phase, 'day');
+  assert.equal(victim.alive, false);
+  assert.equal(girl.alive, true);
+});
+
+test('le départage des loups refuse un vote non unanime sans toucher à la Petite Fille', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 2, petite_fille: 1, villageois: 3, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const wolves = state.players.filter((player) => player.roleId === 'loup');
+  const girl = playerByRole(state, 'petite_fille');
+  const victim = state.players.find((player) => player.roleId === 'villageois');
+  assert.ok(victim);
+  engine.submitNightAction(wolves[0]!.id, { type: 'wolf', targetId: victim.id });
+  assert.throws(() => engine.resolveWolfTie(victim.id), /vraie égalité/);
+  assert.equal(state.night?.skippedIds.includes(girl.id), false);
+  engine.submitNightAction(wolves[1]!.id, { type: 'wolf', targetId: victim.id });
+  assert.equal(victim.alive, false);
+  assert.equal(girl.alive, true);
+});
+
+test('une vraie égalité de loups peut être tranchée après toutes les actions', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 2, petite_fille: 1, villageois: 3, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const wolves = state.players.filter((player) => player.roleId === 'loup');
+  const girl = playerByRole(state, 'petite_fille');
+  const victims = state.players.filter((player) => player.roleId === 'villageois').slice(0, 2);
+  assert.equal(victims.length, 2);
+  engine.submitNightAction(wolves[0]!.id, { type: 'wolf', targetId: victims[0]!.id });
+  engine.submitNightAction(wolves[1]!.id, { type: 'wolf', targetId: victims[1]!.id });
+  engine.submitNightAction(girl.id, { type: 'spy', enabled: false });
+  assert.deepEqual(new Set(engine.getWolfTieTargets().map((target) => target.targetId)), new Set(victims.map((player) => player.id)));
+  assert.throws(() => engine.masterAdvance(), /choisissez la cible/);
+  engine.resolveWolfTie(victims[0]!.id);
+  assert.equal(victims[0]!.alive, false);
+  assert.equal(victims[1]!.alive, true);
+});
+
+test('le skip maître passe un Cupidon unique sans créer de liens', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 1, loup: 1, petite_fille: 0, villageois: 4, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  engine.masterAdvance();
+  assert.ok(state.players.every((player) => player.lovers.length === 0));
+  assert.equal(state.night?.step, 'loups');
+});
+
+test('le skip maître passe une Sorcière unique sans consommer ses potions', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 4, sorciere: 1, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const wolf = playerByRole(state, 'loup');
+  const witch = playerByRole(state, 'sorciere');
+  const victim = state.players.find((player) => player.roleId === 'villageois');
+  assert.ok(victim);
+  engine.submitNightAction(wolf.id, { type: 'wolf', targetId: victim.id });
+  engine.masterAdvance();
+  assert.equal(state.phase, 'day');
+  assert.equal(victim.alive, false);
+  assert.equal(witch.potions.heal, true);
+  assert.equal(witch.potions.poison, true);
+});
+
+test('la chaîne d’amoureux au vote est tracée et annoncée', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 1, loup: 1, petite_fille: 0, villageois: 4, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const cupid = playerByRole(state, 'cupidon');
+  const wolf = playerByRole(state, 'loup');
+  const lovers = state.players.filter((player) => player.roleId === 'villageois').slice(0, 2);
+  engine.submitNightAction(cupid.id, { type: 'cupid', loverIds: [lovers[0]!.id, lovers[1]!.id] });
+  engine.masterAdvance();
+  assert.equal(state.phase, 'day');
+  engine.masterAdvance();
+  assert.equal(state.phase, 'vote');
+  for (const voter of state.players) {
+    engine.submitVote(voter.id, voter.id === lovers[0]!.id ? wolf.id : lovers[0]!.id);
+  }
+  assert.equal(state.phase, 'reveal');
+  assert.deepEqual(new Set(state.lastVoteResult?.deadIds), new Set([lovers[0]!.id, lovers[1]!.id]));
+  assert.match(state.narrative.at(-1)?.text ?? '', new RegExp(lovers[1]!.name));
+});
+
+test('la Sorcière unique ne connaît que la cible principale des loups', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 1, villageois: 3, sorciere: 1, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const wolf = playerByRole(state, 'loup');
+  const girl = playerByRole(state, 'petite_fille');
+  const witch = playerByRole(state, 'sorciere');
+  const victim = state.players.find((player) => player.roleId === 'villageois');
+  assert.ok(victim);
+  engine.submitNightAction(girl.id, { type: 'spy', enabled: true });
+  engine.submitNightAction(wolf.id, { type: 'wolf', targetId: victim.id });
+  assert.equal(state.night?.step, 'sorciere');
+  assert.deepEqual(engine.getWitchVictimIds(), [victim.id]);
+  engine.submitNightAction(witch.id, { type: 'witch', healTargetId: null, poisonTargetId: null });
+  assert.equal(girl.alive, true);
+});
+
+test('un profil peut être réattribué quand son ancien écran est hors ligne', async () => {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state);
+  const player = await engine.addPlayer('Alice', null, '1234');
+  const oldScreen = engine.addClient('Ancien téléphone');
+  const newScreen = engine.addClient('Nouveau téléphone');
+  await engine.claimPlayer(oldScreen.id, player.id, '1234');
+  engine.setClientConnected(oldScreen.id, false);
+  await engine.claimPlayer(newScreen.id, player.id, '1234');
+  assert.equal(oldScreen.playerId, null);
+  assert.equal(newScreen.playerId, player.id);
+});
+
+test('le PIN se verrouille après cinq échecs et se réinitialise au salon', async () => {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state);
+  const player = await engine.addPlayer('Alice', null, '1234');
+  const client = engine.addClient('Téléphone');
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await assert.rejects(engine.claimPlayer(client.id, player.id, '9999'), /Code privé incorrect/);
+  }
+  await assert.rejects(engine.claimPlayer(client.id, player.id, '9999'), (error) => {
+    assert.ok(error instanceof GameError);
+    assert.equal(error.statusCode, 429);
+    return true;
+  });
+  assert.equal(player.pinFailures, 5);
+  assert.ok(player.pinLockedUntil);
+  assert.ok(player.pinLastFailureAt);
+  await assert.rejects(engine.claimPlayer(client.id, player.id, '1234'), /Trop de tentatives/);
+  player.pinLockedUntil = new Date(Date.now() - 1000).toISOString();
+  await engine.claimPlayer(client.id, player.id, '1234');
+  assert.equal(client.playerId, player.id);
+  assert.equal(player.pinFailures, 0);
+  assert.equal(player.pinLockedUntil, null);
+  assert.equal(player.pinLastFailureAt, null);
+  state.phase = 'mayor';
+  await assert.rejects(engine.resetPin(player.id, '5678'), /salon/);
+});
+
+test('les échecs du PIN décroissent avec le temps et le verrou est plafonné à 60 secondes', async () => {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state);
+  const player = await engine.addPlayer('Alice', null, '1234');
+  const client = engine.addClient('Téléphone');
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await assert.rejects(engine.claimPlayer(client.id, player.id, '9999'));
+  }
+  assert.equal(player.pinFailures, 5);
+  assert.ok(player.pinLockedUntil);
+  assert.ok(Date.parse(player.pinLockedUntil) - Date.now() <= 15_000);
+
+  player.pinLockedUntil = new Date(Date.now() - 1000).toISOString();
+  player.pinLastFailureAt = new Date(Date.now() - 120_000).toISOString();
+  await assert.rejects(engine.claimPlayer(client.id, player.id, '9999'), /Code privé incorrect/);
+  assert.equal(player.pinFailures, 2);
+  assert.equal(player.pinLockedUntil, null);
+
+  player.pinFailures = 12;
+  player.pinLastFailureAt = new Date().toISOString();
+  await assert.rejects(engine.claimPlayer(client.id, player.id, '9999'), (error) => {
+    assert.ok(error instanceof GameError);
+    assert.equal(error.statusCode, 429);
+    return true;
+  });
+  assert.equal(player.pinFailures, 13);
+  assert.ok(player.pinLockedUntil);
+  const lockDuration = Date.parse(player.pinLockedUntil) - Date.now();
+  assert.ok(lockDuration > 59_000 && lockDuration <= 60_000);
+
+  player.pinLockedUntil = new Date(Date.now() - 1000).toISOString();
+  await engine.claimPlayer(client.id, player.id, '1234');
+  assert.equal(player.pinFailures, 0);
+  assert.equal(player.pinLockedUntil, null);
+  assert.equal(player.pinLastFailureAt, null);
+});
+
+test('une action nocturne inconnue est refusée sans bloquer la suivante', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const wolf = playerByRole(state, 'loup');
+  const victim = state.players.find((player) => player.roleId === 'villageois');
+  assert.ok(victim);
+  const revision = state.revision;
+  assert.throws(() => engine.submitNightAction(wolf.id, { type: 'inconnue' } as unknown as NightAction), /Type d’action nocturne invalide/);
+  assert.equal(state.revision, revision);
+  assert.equal(state.night?.actions[wolf.id], undefined);
+  engine.submitNightAction(wolf.id, { type: 'wolf', targetId: victim.id });
+  assert.equal(victim.alive, false);
+});
+
+test('le Voleur peut conserver son rôle quand une carte est écartée', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 1, voyante: 0 }, 6);
+  startGameAndElectMayor(state, engine);
+  const thief = playerByRole(state, 'voleur');
+  assert.equal(state.night?.step, 'thief');
+  assert.equal(state.night?.extraCardRoleIds.length, 1);
+  engine.submitNightAction(thief.id, { type: 'thief', keep: true, extraIndex: null });
+  assert.equal(thief.roleId, 'voleur');
+  assert.notEqual(state.night?.step, 'thief');
+});
