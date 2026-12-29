@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { DEFAULT_ROLE_COUNTS, ROLES, deckFromCounts, isWolf } from './roles.js';
+import { DEFAULT_ROLE_COUNTS, ROLES, deckFromCounts, isWolf, maxCountForRole, normalizeRoleCounts } from './roles.js';
 import { buildPlayer, createId, createRoomCode, createToken, hashPin, verifyPin } from './security.js';
 import type {
   Client,
@@ -54,8 +54,13 @@ export function createInitialState(roomCode = createRoomCode()): GameState {
     players: [],
     clients: [],
     masterClientId: null,
+    mayorId: null,
+    mayorRound: 1,
+    mayorCandidateIds: [],
+    mayorResults: [],
     night: null,
     votes: {},
+    villageTieCandidateIds: [],
     lastVoteResult: null,
     lastNightDeadIds: [],
     pendingHunters: [],
@@ -181,8 +186,8 @@ export class GameEngine {
 
   setRoleCount(roleId: RoleId, count: number): void {
     this.requireLobby();
-    if (!ROLE_IDS.includes(roleId) || !Number.isInteger(count) || count < 0 || count > 9) {
-      throw new GameError('Nombre de cartes invalide.');
+    if (!ROLE_IDS.includes(roleId) || !Number.isInteger(count) || count < 0 || count > maxCountForRole(roleId)) {
+      throw new GameError('Nombre de cartes invalide : une seule carte par rôle spécial, jusqu’à 18 Loups-Garous et Villageois.');
     }
     this.state.roleCounts[roleId] = count;
     this.commit();
@@ -197,6 +202,11 @@ export class GameEngine {
   startGame(): void {
     this.requireLobby();
     const players = this.state.players;
+    for (const roleId of ROLE_IDS) {
+      if (this.state.roleCounts[roleId] > maxCountForRole(roleId)) {
+        throw new GameError(`${ROLES[roleId].name} est limité à ${maxCountForRole(roleId)} carte(s).`);
+      }
+    }
     const deck = deckFromCounts(this.state.roleCounts);
     if (players.length !== this.state.expectedPlayers) {
       throw new GameError(`Il faut exactement ${this.state.expectedPlayers} profils pour commencer.`);
@@ -221,35 +231,46 @@ export class GameEngine {
       player.lovers = [];
       player.potions = { heal: true, poison: true };
       player.hasShot = false;
+      player.spyObservations = [];
       player.privateNotes = [];
     });
 
-    this.state.phase = 'night';
+    this.state.phase = 'mayor';
     this.state.day = 1;
     this.state.winner = null;
     this.state.votes = {};
+    this.state.villageTieCandidateIds = [];
     this.state.lastVoteResult = null;
     this.state.lastNightDeadIds = [];
     this.state.pendingHunters = [];
+    this.state.mayorId = null;
+    this.state.mayorRound = 1;
+    this.state.mayorCandidateIds = [];
+    this.state.mayorResults = [];
     this.state.narrative = [];
     this.state.night = this.emptyNight(1, shuffled.slice(players.length));
-    this.queueNarrative('Le village de Thiercelieux ferme ses volets. La première nuit commence.', {
-      kind: 'night',
-      facts: { night: 1 },
+    this.queueNarrative('Avant le premier sommeil, le village de Thiercelieux élit son maire.', {
+      kind: 'mayor',
+      facts: { day: 1, candidates: players.map((player) => player.name) },
     });
-    this.prepareFirstStep();
     this.commit();
   }
 
   restart(): void {
     this.state.phase = 'lobby';
+    this.state.roleCounts = normalizeRoleCounts(this.state.roleCounts);
     this.state.day = 0;
     this.state.expectedPlayers = Math.min(18, Math.max(6, this.state.players.length || 13));
     this.state.night = null;
     this.state.votes = {};
+    this.state.villageTieCandidateIds = [];
     this.state.lastVoteResult = null;
     this.state.lastNightDeadIds = [];
     this.state.pendingHunters = [];
+    this.state.mayorId = null;
+    this.state.mayorRound = 1;
+    this.state.mayorCandidateIds = [];
+    this.state.mayorResults = [];
     this.state.winner = null;
     this.state.narrative = [];
     for (const player of this.state.players) {
@@ -259,6 +280,7 @@ export class GameEngine {
       player.lovers = [];
       player.potions = { heal: true, poison: true };
       player.hasShot = false;
+      player.spyObservations = [];
       player.privateNotes = [];
     }
     this.commit();
@@ -272,7 +294,8 @@ export class GameEngine {
     if (night.skippedIds.includes(playerId)) throw new GameError('Cette action a été passée.', 409);
     const existing = night.actions[playerId];
     const mayUseNewRole = existing?.type === 'thief' && night.step !== 'thief' && action.type !== 'thief';
-    if (existing && !mayUseNewRole) throw new GameError('Action déjà soumise pour cette étape.', 409);
+    const mayRepeatSpy = existing?.type === 'spy' && action.type === 'spy';
+    if (existing && !mayUseNewRole && !mayRepeatSpy) throw new GameError('Action déjà soumise pour cette étape.', 409);
 
     const snapshot = structuredClone(this.state);
     const narrativeSnapshot = [...this.pendingNarratives];
@@ -304,11 +327,6 @@ export class GameEngine {
           const target = this.requirePlayer(action.targetId);
           if (!target.alive || target.id === player.id || isWolf(target.roleId)) {
             throw new GameError('Les loups doivent choisir un villageois vivant.', 409);
-          }
-          if (action.suspectId !== null && typeof action.suspectId !== 'string') throw new GameError('Suspect invalide.');
-          if (action.suspectId !== null) {
-            const suspect = this.requirePlayer(action.suspectId);
-            if (!suspect.alive || suspect.id === player.id) throw new GameError('Suspect invalide.');
           }
           break;
         }
@@ -364,6 +382,7 @@ export class GameEngine {
         const target = this.requirePlayer(action.targetId);
         this.addPrivateNote(player, `Votre vision : ${target.name} est ${ROLES[target.roleId ?? 'villageois'].name}.`);
       }
+      this.recordSpyObservations();
       this.advanceNightIfReady();
     } catch (error) {
       Object.assign(this.state, snapshot);
@@ -379,8 +398,7 @@ export class GameEngine {
     const votes = this.wolfVotes();
     const targets = new Set(votes.map((vote) => vote.targetId));
     const wolvesDone = this.livingByRole('loup').every((player) => this.isDone(player.id, 'wolf'));
-    const girlsDone = this.livingByRole('petite_fille').every((player) => this.isDone(player.id, 'spy'));
-    if (targets.size <= 1 || !wolvesDone || !girlsDone) {
+    if (targets.size <= 1 || !wolvesDone) {
       throw new GameError('Le départage exige une vraie égalité et toutes les actions de l’étape terminées.', 409);
     }
     if (!votes.some((vote) => vote.targetId === targetId)) {
@@ -415,8 +433,35 @@ export class GameEngine {
     this.commit();
   }
 
+  submitMayorVote(playerId: string, targetId: string): void {
+    if (this.state.phase !== 'mayor') throw new GameError('L’élection du maire n’est pas ouverte.', 409);
+    const voter = this.requirePlayer(playerId);
+    const target = this.requirePlayer(targetId);
+    if (!voter.alive || !target.alive || voter.id === target.id) throw new GameError('Vote de maire invalide.', 409);
+    if (this.state.mayorRound > 1 && !this.state.mayorCandidateIds.includes(targetId)) {
+      throw new GameError('Ce joueur n’est pas candidat au second tour.', 409);
+    }
+    this.state.votes[playerId] = targetId;
+    const living = this.livingPlayers();
+    if (living.every((player) => this.state.votes[player.id])) this.resolveMayorVote(false);
+    this.commit();
+  }
+
+  submitVillageTieBreak(playerId: string, targetId: string): void {
+    if (this.state.phase !== 'vote' || this.state.mayorId !== playerId) {
+      throw new GameError('Seul le maire peut départager ce vote.', 403);
+    }
+    const mayor = this.requirePlayer(playerId);
+    if (!mayor.alive) throw new GameError('Le maire éliminé ne peut plus trancher.', 409);
+    if (targetId === playerId) throw new GameError('Le maire ne peut pas s’éliminer lui-même.', 409);
+    if (!this.state.villageTieCandidateIds.includes(targetId)) throw new GameError('Choisissez un joueur ex æquo.', 409);
+    this.resolveVote(true, targetId);
+    this.commit();
+  }
+
   submitVote(playerId: string, targetId: string): void {
     if (this.state.phase !== 'vote') throw new GameError('Le vote n’est pas ouvert.', 409);
+    if (this.state.villageTieCandidateIds.length > 0) throw new GameError('Le maire doit départager les ex æquo.', 409);
     const voter = this.requirePlayer(playerId);
     const target = this.requirePlayer(targetId);
     if (!voter.alive || !target.alive || voter.id === target.id) throw new GameError('Vote invalide.', 409);
@@ -428,12 +473,14 @@ export class GameEngine {
 
   masterAdvance(): void {
     switch (this.state.phase) {
+      case 'mayor':
+        this.resolveMayorVote(true);
+        break;
       case 'night': {
         const night = this.requireNight();
         if (night.step === 'loups') {
           const uniqueTargets = new Set(this.wolfVotes().map((vote) => vote.targetId));
-          const actorsDone = this.livingByRole('loup').every((wolf) => this.isDone(wolf.id, 'wolf'))
-            && this.livingByRole('petite_fille').every((girl) => this.isDone(girl.id, 'spy'));
+          const actorsDone = this.livingByRole('loup').every((wolf) => this.isDone(wolf.id, 'wolf'));
           if (uniqueTargets.size > 1 && actorsDone) {
             throw new GameError('Les loups sont divisés : choisissez la cible dans les boutons de départage.', 409);
           }
@@ -445,6 +492,7 @@ export class GameEngine {
         this.openVote();
         return;
       case 'vote':
+        if (this.state.villageTieCandidateIds.length > 0) throw new GameError('Le maire doit choisir entre les joueurs ex æquo.', 409);
         this.resolveVote(true);
         break;
       case 'reveal':
@@ -461,6 +509,29 @@ export class GameEngine {
     this.commit();
   }
 
+  masterSkipVillageTie(): void {
+    if (this.state.phase !== 'vote' || this.state.villageTieCandidateIds.length === 0) {
+      throw new GameError('Aucun égalité de village à clore.', 409);
+    }
+    const votes = { ...this.state.votes };
+    this.state.villageTieCandidateIds = [];
+    this.state.lastVoteResult = {
+      day: this.state.day,
+      votes,
+      eliminatedId: null,
+      deadIds: [],
+      tie: true,
+      tieBrokenByMayor: false,
+    };
+    this.state.votes = votes;
+    this.queueNarrative('Le maître clôt le vote à égalité sans élimination, faute de choix du maire.', {
+      kind: 'vote',
+      facts: { day: this.state.day, override: true },
+    });
+    this.concludeVote();
+    this.commit();
+  }
+
   getWolfVotes(): Array<{ voterId: string; voterName: string; targetId: string; targetName: string }> {
     return this.wolfVotes();
   }
@@ -470,8 +541,7 @@ export class GameEngine {
     if (this.state.phase !== 'night' || !night || night.step !== 'loups') return [];
     const votes = this.wolfVotes();
     const targetIds = [...new Set(votes.map((vote) => vote.targetId))];
-    const actorsDone = this.livingByRole('loup').every((wolf) => this.isDone(wolf.id, 'wolf'))
-      && this.livingByRole('petite_fille').every((girl) => this.isDone(girl.id, 'spy'));
+    const actorsDone = this.livingByRole('loup').every((wolf) => this.isDone(wolf.id, 'wolf'));
     if (targetIds.length <= 1 || !actorsDone) return [];
     return targetIds.flatMap((targetId) => {
       const target = this.state.players.find((player) => player.id === targetId);
@@ -506,6 +576,7 @@ export class GameEngine {
     this.state.day += 1;
     this.state.phase = 'night';
     this.state.votes = {};
+    this.state.villageTieCandidateIds = [];
     this.state.lastVoteResult = null;
     this.state.lastNightDeadIds = [];
     this.state.night = this.emptyNight(this.state.day, []);
@@ -517,8 +588,75 @@ export class GameEngine {
     this.commit();
   }
 
-  private resolveVote(force: boolean): void {
+  private resolveMayorVote(force: boolean): void {
+    if (this.state.phase !== 'mayor') return;
+    const living = this.livingPlayers();
+    if (!force && !living.every((player) => this.state.votes[player.id])) return;
+    const round = this.state.mayorRound;
+    const votes = Object.fromEntries(
+      Object.entries(this.state.votes).filter(([voterId, targetId]) => {
+        const voter = this.state.players.find((player) => player.id === voterId);
+        const target = this.state.players.find((player) => player.id === targetId);
+        return voter?.alive && target?.alive && (round === 1 || this.state.mayorCandidateIds.includes(targetId));
+      }),
+    );
+    const counts = new Map<string, number>();
+    for (const targetId of Object.values(votes)) counts.set(targetId, (counts.get(targetId) ?? 0) + 1);
+    const max = Math.max(0, ...counts.values());
+    const leaders = [...counts.entries()].filter(([, count]) => count === max && max > 0).map(([id]) => id);
+    const mayorId = leaders.length === 1 ? leaders[0] ?? null : null;
+    this.state.mayorResults.push({
+      round,
+      votes,
+      voteCounts: Object.fromEntries(counts),
+      candidateIds: round === 1 ? living.map((player) => player.id) : [...this.state.mayorCandidateIds],
+      mayorId,
+      tie: leaders.length !== 1,
+    });
+    this.state.votes = votes;
+
+    if (mayorId) {
+      this.state.mayorId = mayorId;
+      const mayor = this.requirePlayer(mayorId);
+      this.queueNarrative(`${mayor.name} est élu maire de Thiercelieux.`, {
+        kind: 'mayor',
+        facts: { day: this.state.day, mayor: mayor.name, round },
+      });
+      this.beginFirstNight();
+      return;
+    }
+    if (round === 1 && leaders.length > 1) {
+      this.state.mayorRound = 2;
+      this.state.mayorCandidateIds = leaders;
+      this.state.votes = {};
+      this.queueNarrative(`Égalité entre ${this.formatNames(leaders.map((id) => this.requirePlayer(id).name))}. Un second tour départage les candidats.`, {
+        kind: 'mayor',
+        facts: { day: this.state.day, round: 2, candidates: leaders.map((id) => this.requirePlayer(id).name) },
+      });
+      return;
+    }
+    this.state.mayorId = null;
+    this.queueNarrative('Aucune majorité ne se dégage. La première nuit commence sans maire.', {
+      kind: 'mayor',
+      facts: { day: this.state.day, round },
+    });
+    this.beginFirstNight();
+  }
+
+  private beginFirstNight(): void {
+    if (this.state.phase !== 'mayor') return;
+    this.state.phase = 'night';
+    this.state.votes = {};
+    this.queueNarrative('Le village de Thiercelieux ferme ses volets. La première nuit commence.', {
+      kind: 'night',
+      facts: { night: 1, mayorId: this.state.mayorId },
+    });
+    this.prepareFirstStep();
+  }
+
+  private resolveVote(force: boolean, tieBreakId: string | null = null): void {
     if (this.state.phase !== 'vote') return;
+    if (!tieBreakId && this.state.villageTieCandidateIds.length > 0) return;
     const living = this.livingPlayers();
     if (!force && !living.every((player) => this.state.votes[player.id])) return;
     const votes = Object.fromEntries(
@@ -532,9 +670,33 @@ export class GameEngine {
     for (const targetId of Object.values(votes)) counts.set(targetId, (counts.get(targetId) ?? 0) + 1);
     const max = Math.max(0, ...counts.values());
     const leaders = [...counts.entries()].filter(([, count]) => count === max && max > 0).map(([id]) => id);
-    const eliminatedId = leaders.length === 1 ? leaders[0] ?? null : null;
+    let eliminatedId: string | null = null;
+    if (tieBreakId) {
+      if (!this.state.villageTieCandidateIds.includes(tieBreakId)) throw new GameError('Ce joueur ne fait pas partie des ex æquo.', 409);
+      eliminatedId = tieBreakId;
+    } else if (leaders.length > 1) {
+      const mayor = this.state.mayorId ? this.requirePlayer(this.state.mayorId) : null;
+      if (mayor?.alive) {
+        this.state.villageTieCandidateIds = leaders;
+        this.state.votes = votes;
+        this.queueNarrative(`Le vote est à égalité. ${mayor.name}, en tant que maire, doit choisir entre ${this.formatNames(leaders.map((id) => this.requirePlayer(id).name))}.`, {
+          kind: 'vote',
+          facts: { day: this.state.day, mayor: mayor.name, candidates: leaders.map((id) => this.requirePlayer(id).name) },
+        });
+        return;
+      }
+    }
+    if (!tieBreakId) eliminatedId = leaders.length === 1 ? leaders[0] ?? null : null;
+    this.state.villageTieCandidateIds = [];
     const killed = eliminatedId ? this.resolveDeaths([eliminatedId]) : [];
-    this.state.lastVoteResult = { day: this.state.day, votes, eliminatedId, deadIds: killed, tie: leaders.length !== 1 };
+    this.state.lastVoteResult = {
+      day: this.state.day,
+      votes,
+      eliminatedId,
+      deadIds: killed,
+      tie: leaders.length !== 1,
+      tieBrokenByMayor: Boolean(tieBreakId),
+    };
     this.state.votes = votes;
 
     if (this.state.pendingHunters.length > 0) {
@@ -558,6 +720,7 @@ export class GameEngine {
     let text = eliminated
       ? `${eliminated.name} a été désigné par le village.${this.state.settings.revealRoleOnDeath ? ` Son rôle est révélé : ${ROLES[eliminated.roleId ?? 'villageois'].name}.` : ''}`
       : 'Le vote ne dégage aucune majorité. Personne ne quitte le village aujourd’hui.';
+    if (result?.tieBrokenByMayor) text += ' Le maire a tranché entre les joueurs ex æquo.';
     if (additionalDeaths.length > 0) text += ` La série d’éliminations emporte aussi ${this.formatNames(additionalDeaths)}.`;
     const winner = this.determineWinner();
     if (!winner) this.state.phase = 'reveal';
@@ -568,6 +731,7 @@ export class GameEngine {
         eliminated: eliminated?.name ?? null,
         dead: (result?.deadIds ?? []).map((id) => this.requirePlayer(id).name),
         tie: result?.tie ?? true,
+        tieBrokenByMayor: result?.tieBrokenByMayor ?? false,
       },
     });
     if (winner) this.applyWinnerIfAny();
@@ -587,7 +751,6 @@ export class GameEngine {
         break;
       case 'loups':
         for (const player of this.livingByRole('loup')) skipMissing(player.id, 'wolf');
-        for (const player of this.livingByRole('petite_fille')) skipMissing(player.id, 'spy');
         break;
       case 'voyante':
         for (const player of this.livingByRole('voyante')) skipMissing(player.id, 'seer');
@@ -624,8 +787,7 @@ export class GameEngine {
         }
         case 'loups': {
           const wolves = this.livingByRole('loup');
-          const girls = this.livingByRole('petite_fille');
-          if (!wolves.every((player) => this.isDone(player.id, 'wolf')) || !girls.every((player) => this.isDone(player.id, 'spy'))) return;
+          if (!wolves.every((player) => this.isDone(player.id, 'wolf'))) return;
           const votes = this.wolfVotes();
           const targets = new Set(votes.map((vote) => vote.targetId));
           if (votes.length > 0 && targets.size !== 1) return;
@@ -662,8 +824,7 @@ export class GameEngine {
         return this.livingByRole('cupidon').some((player) => !this.isDone(player.id, 'cupid'));
       case 'loups': {
         const wolves = this.livingByRole('loup');
-        const girls = this.livingByRole('petite_fille');
-        if (wolves.some((player) => !this.isDone(player.id, 'wolf')) || girls.some((player) => !this.isDone(player.id, 'spy'))) return true;
+        if (wolves.some((player) => !this.isDone(player.id, 'wolf'))) return true;
         return this.wolfVotes().length > 0 && new Set(this.wolfVotes().map((vote) => vote.targetId)).size > 1;
       }
       case 'voyante':
@@ -708,8 +869,7 @@ export class GameEngine {
       };
       const roleId = roleByStep[step];
       const hasActors = roleId ? this.livingByRole(roleId).length > 0 : false;
-      const hasGirls = step === 'loups' && this.livingByRole('petite_fille').length > 0;
-      if (!hasActors && !hasGirls) continue;
+      if (!hasActors) continue;
       night.step = step;
       this.queueNarrative(STEP_TEXT[step], { kind: 'night', facts: { night: night.number, step } });
       return;
@@ -724,26 +884,35 @@ export class GameEngine {
     this.resolveNightDeaths();
   }
 
+  private recordSpyObservations(): void {
+    const night = this.requireNight();
+    if (night.step !== 'loups') return;
+    const votes = this.wolfVotes();
+    for (const girl of this.livingByRole('petite_fille')) {
+      const action = night.actions[girl.id];
+      if (action?.type !== 'spy' || !action.enabled) continue;
+      for (const vote of votes) {
+        const alreadySeen = girl.spyObservations.some((observation) => observation.night === night.number
+          && observation.voterId === vote.voterId
+          && observation.targetId === vote.targetId);
+        if (!alreadySeen) {
+          girl.spyObservations.push({ night: night.number, voterId: vote.voterId, targetId: vote.targetId });
+        }
+      }
+    }
+  }
+
   private completeWolfStep(): void {
     const night = this.requireNight();
-    const spyingIds = new Set(
-      Object.entries(night.actions)
-        .filter((entry): entry is [string, Extract<NightAction, { type: 'spy' }>] => entry[1].type === 'spy' && entry[1].enabled)
-        .map(([playerId]) => playerId),
-    );
-    night.spottedIds = this.wolfVotes()
-      .map((vote) => this.state.night?.actions[vote.voterId])
-      .filter((action): action is Extract<NightAction, { type: 'wolf' }> => action?.type === 'wolf')
-      .map((action) => action.suspectId)
-      .filter((id): id is string => Boolean(id && spyingIds.has(id)));
-    for (const playerId of spyingIds) {
-      const player = this.requirePlayer(playerId);
-      const target = night.wolfTargetId ? this.requirePlayer(night.wolfTargetId) : null;
-      this.addPrivateNote(
-        player,
-        target ? `Vous avez surpris les loups : leur cible est ${target.name}.` : 'Vous avez espionné, mais les loups n’ont choisi aucune cible.',
-      );
-      if (night.spottedIds.includes(playerId)) this.addPrivateNote(player, 'Un loup vous a repérée. Vous faites partie des morts de cette nuit.');
+    for (const player of this.livingByRole('petite_fille')) {
+      const observations = player.spyObservations.filter((observation) => observation.night === night.number);
+      if (observations.length === 0) continue;
+      const summary = observations.map((observation) => {
+        const voter = this.requirePlayer(observation.voterId);
+        const target = this.requirePlayer(observation.targetId);
+        return `${voter.name} → ${target.name}`;
+      }).join(', ');
+      this.addPrivateNote(player, `Vous avez observé les loups : ${summary}.`);
     }
     this.moveToNextStep('loups');
   }
@@ -768,7 +937,7 @@ export class GameEngine {
 
   private resolveNightDeaths(): void {
     const night = this.requireNight();
-    const deaths = new Set<string>([...night.spottedIds, ...night.poisonedIds]);
+    const deaths = new Set<string>(night.poisonedIds);
     if (night.wolfTargetId && !night.healed) deaths.add(night.wolfTargetId);
     const killed = this.resolveDeaths([...deaths].filter((id) => this.requirePlayer(id).alive));
     this.recordNightDeaths(killed);
@@ -909,7 +1078,6 @@ export class GameEngine {
       actions: {},
       skippedIds: [],
       wolfTargetId: null,
-      spottedIds: [],
       healed: false,
       poisonedIds: [],
       deadIds: [],

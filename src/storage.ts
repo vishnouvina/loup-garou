@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInitialState } from './engine.js';
+import { DEFAULT_ROLE_COUNTS, normalizeRoleCounts } from './roles.js';
 import type { GameState } from './types.js';
 
 export interface AppConfig {
@@ -16,6 +17,33 @@ export const DEFAULT_CONFIG: AppConfig = {
   ttsModel: 'voxtral-mini-tts-3-0',
   ttsVoiceId: 'voice_3159',
 };
+
+function migrateState(state: GameState): GameState {
+  state.roleCounts ??= { ...DEFAULT_ROLE_COUNTS };
+  if (state.phase === 'lobby') {
+    state.roleCounts = normalizeRoleCounts(state.roleCounts);
+  }
+  state.mayorId ??= null;
+  state.mayorRound ??= 1;
+  state.mayorCandidateIds ??= [];
+  state.mayorResults ??= [];
+  for (const result of state.mayorResults) {
+    result.votes ??= {};
+    result.voteCounts ??= Object.values(result.votes).reduce<Record<string, number>>((counts, targetId) => {
+      counts[targetId] = (counts[targetId] ?? 0) + 1;
+      return counts;
+    }, {});
+  }
+  for (const player of state.players) player.spyObservations ??= [];
+  state.villageTieCandidateIds ??= [];
+  if (state.lastVoteResult) state.lastVoteResult.tieBrokenByMayor ??= false;
+  const settings = state.settings as Partial<GameState['settings']>;
+  state.settings = {
+    revealRoleOnDeath: settings.revealRoleOnDeath ?? true,
+    sharedScreenMode: settings.sharedScreenMode ?? false,
+  };
+  return state;
+}
 
 export class LocalStorage {
   readonly stateFile: string;
@@ -35,7 +63,7 @@ export class LocalStorage {
     if (parsed.version !== 1 || !Array.isArray(parsed.players) || !Array.isArray(parsed.clients)) {
       throw new Error('Le fichier de partie local est invalide.');
     }
-    return parsed;
+    return migrateState(parsed);
   }
 
   saveState(state: GameState): void {

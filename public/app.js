@@ -66,7 +66,7 @@ const ROLE_META = {
   chasseur: { id: 'chasseur', name: 'Chasseur', team: 'village', description: 'Une dernière balle pour venger sa mort.', rule: 'Lorsqu’il meurt, il choisit un autre joueur et l’élimine aussitôt.', accent: '#c98b4b' },
   cupidon: { id: 'cupidon', name: 'Cupidon', team: 'village', description: 'Deux cœurs liés, un destin commun.', rule: 'Lors de la première nuit, désigne deux amoureux. Si l’un meurt, l’autre meurt aussi.', accent: '#d77c8d' },
   loup: { id: 'loup', name: 'Simple Loup-Garou', team: 'loups', description: 'Sous la lune, la meute ne fait qu’une.', rule: 'Chaque nuit, les loups choisissent ensemble une victime. Ils gagnent à égalité numérique avec les villageois.', accent: '#b84a4a' },
-  petite_fille: { id: 'petite_fille', name: 'Petite Fille', team: 'village', description: 'Un regard derrière les arbres.', rule: 'Peut espionner les loups. Si un loup la désigne comme suspecte alors qu’elle espionne, elle meurt dans la nuit.', accent: '#7ca6a0' },
+  petite_fille: { id: 'petite_fille', name: 'Petite Fille', team: 'village', description: 'Un regard derrière les arbres.', rule: 'Pendant le vote des loups, peut ouvrir les yeux à tout moment pour découvrir leur cible. Aucun suspect ni mort liée à l’espionnage.', accent: '#7ca6a0' },
   villageois: { id: 'villageois', name: 'Simple Villageois', team: 'village', description: 'Le courage ordinaire des gens du village.', rule: 'Ne possède aucun pouvoir nocturne. Sa voix et son vote sont ses seules armes.', accent: '#8b9a72' },
   sorciere: { id: 'sorciere', name: 'Sorcière', team: 'village', description: 'Deux fioles, deux choix irréversibles.', rule: 'Possède une potion de guérison et une potion de poison, utilisables une seule fois chacune dans toute la partie.', accent: '#8c72ad' },
   voleur: { id: 'voleur', name: 'Voleur', team: 'village', description: 'Le destin aime les cartes cachées.', rule: 'Lors de la première nuit, peut échanger son rôle contre une carte écartée. Sans carte écartée, il conserve son rôle.', accent: '#b59a5b' },
@@ -94,7 +94,7 @@ const STEP_WAIT = {
   voyante: 'La Voyante lève le voile du destin…',
   sorciere: 'La Sorcière prépare ses deux fioles…',
 };
-const PHASE_LABEL = { lobby: 'Salon', night: 'Nuit', day: 'Jour', vote: 'Vote', reveal: 'Révélation', hunter: 'Le Chasseur', game_over: 'Fin de partie' };
+const PHASE_LABEL = { lobby: 'Salon', mayor: 'Élection du maire', night: 'Nuit', day: 'Jour', vote: 'Vote', reveal: 'Révélation', hunter: 'Le Chasseur', game_over: 'Fin de partie' };
 const WINNER_LABEL = {
   village: 'Le village de Thiercelieux est sauvé !',
   loups: 'Les Loups-Garous l’emportent…',
@@ -120,7 +120,6 @@ const ui = {
   confirm: {},
   cupidPick: [],
   wolfTarget: null,
-  wolfSuspect: null,
   seerTarget: null,
   thiefPick: null,
   witchHeal: null,
@@ -251,7 +250,6 @@ function resetUiSelections() {
   ui.confirm = {};
   ui.cupidPick = [];
   ui.wolfTarget = null;
-  ui.wolfSuspect = null;
   ui.seerTarget = null;
   ui.thiefPick = null;
   ui.witchHeal = null;
@@ -796,7 +794,7 @@ function renderRolesCard() {
       h('span', { class: `chip ${meta.team === 'loups' ? 'chip-wolf' : ''}` }, meta.team === 'loups' ? 'Clan des loups' : 'Village'),
       h('p', { class: 'role-desc' }, meta.description),
       h('div', { class: 'role-stepper' },
-        stepper(count, 0, 9,
+        stepper(count, 0, id === 'loup' || id === 'villageois' ? 18 : 1,
           (v) => run(() => api(`/api/lobby/roles/${encodeURIComponent(id)}`, { method: 'PUT', body: { count: v } })),
           `Nombre de cartes ${meta.name}`)));
     grid.append(roleCard);
@@ -930,6 +928,7 @@ function renderBanner() {
 
 function renderActionPanel() {
   switch (S.public.phase) {
+    case 'mayor': return renderMayorPanel();
     case 'night': return renderNightPanel();
     case 'day': return renderDayPanel();
     case 'vote': return renderVotePanel();
@@ -949,6 +948,40 @@ function livingOthers(view, { excludeIds = [] } = {}) {
   return S.public.players.filter((p) => p.alive && !excluded.has(p.id));
 }
 
+function renderMayorPanel() {
+  const pub = S.public;
+  const view = activeView();
+  const card = h('section', { class: 'card' }, h('h2', {}, `Élection du maire · tour ${pub.mayorRound}`));
+  card.append(h('p', {}, 'Avant la première nuit, choisissez un autre joueur pour représenter le village. Le maire est un statut élu, pas une carte de rôle.'));
+  if (!view || !view.playerId) {
+    card.append(emptyState('Associez un profil pour voter.'));
+    return card;
+  }
+  const me = playerById(view.playerId);
+  if (!me || !me.alive) {
+    card.append(emptyState('Ce profil ne peut pas voter.'));
+    return card;
+  }
+  if (view.voteTargetId) {
+    card.append(h('p', { class: 'note' }, `Votre vote : ${playerName(view.voteTargetId)}. Vous pouvez le changer avant le dépouillement.`));
+  }
+  const candidates = pub.players.filter((player) => player.alive
+    && player.id !== view.playerId
+    && (pub.mayorRound === 1 || pub.mayorCandidateIds.includes(player.id)));
+  card.append(pickGrid(candidates, view.voteTargetId, (id) => {
+    run(() => api('/api/actions/mayor', { method: 'POST', body: { targetId: id, ...actorParams() } }));
+  }));
+  if (pub.mayorResults.length) {
+    const history = h('ul', { class: 'vote-list' });
+    for (const result of pub.mayorResults) {
+      const winner = result.mayorId ? playerName(result.mayorId) : 'Égalité';
+      history.append(h('li', {}, `Tour ${result.round} : ${winner} · ${Object.values(result.voteCounts || {}).reduce((sum, count) => sum + count, 0)} bulletin(s)`));
+    }
+    card.append(h('h3', {}, 'Tours précédents'), history);
+  }
+  return card;
+}
+
 function renderNightPanel() {
   const pub = S.public;
   const view = activeView();
@@ -965,7 +998,7 @@ function renderNightPanel() {
     return card;
   }
   const roleId = view.role ? view.role.id : null;
-  if (view.actionSubmitted || view.actionSkipped) {
+  if ((view.actionSubmitted || view.actionSkipped) && roleId !== 'petite_fille') {
     card.append(emptyState(view.actionSkipped ? 'Action passée par le maître. En attente de la suite…' : 'Action enregistrée. En attente des autres joueurs…'));
     if (roleId === 'loup' && (view.wolfVotes || []).length) {
       const ul = h('ul', { class: 'vote-list' });
@@ -1027,16 +1060,10 @@ function renderNightPanel() {
       const targets = livingOthers(view, { excludeIds: allies });
       card.append(h('p', {}, 'La meute choisit sa victime. Votez pour un villageois vivant.'));
       card.append(pickGrid(targets, ui.wolfTarget, (id) => { ui.wolfTarget = id; render(); }));
-      card.append(h('h3', {}, 'Suspect (facultatif)'));
-      card.append(h('p', { class: 'note' }, 'Désigner une Petite Fille qui espionne la ferait mourir dans la nuit.'));
-      card.append(pickGrid(livingOthers(view), ui.wolfSuspect, (id) => {
-        ui.wolfSuspect = ui.wolfSuspect === id ? null : id;
-        render();
-      }));
       card.append(h('div', { class: 'btn-row' },
         h('button', {
           class: 'btn btn-wolf', type: 'button', disabled: !ui.wolfTarget,
-          onclick: () => sendNightAction({ type: 'wolf', targetId: ui.wolfTarget, suspectId: ui.wolfSuspect || null }),
+          onclick: () => sendNightAction({ type: 'wolf', targetId: ui.wolfTarget }),
         }, 'Voter pour cette cible')));
       if ((view.wolfVotes || []).length) {
         const ul = h('ul', { class: 'vote-list' });
@@ -1044,10 +1071,23 @@ function renderNightPanel() {
         card.append(h('h3', {}, 'Votes de la meute'), ul);
       }
     } else if (roleId === 'petite_fille') {
-      card.append(h('p', {}, 'Vous pouvez espionner les loups. ', h('strong', {}, 'Attention :'), ' si un loup vous désigne comme suspecte pendant que vous espionnez, vous mourez dans la nuit.'));
+      card.append(h('p', {}, 'Vous pouvez ouvrir les yeux quand vous voulez pendant le vote des loups. Il n’y a ni suspect à désigner ni mort liée à l’espionnage.'));
+      card.append(h('p', { class: 'note' }, `Yeux actuellement ${view.spyEnabled ? 'ouverts' : 'fermés'}.`));
       card.append(h('div', { class: 'btn-row' },
-        h('button', { class: 'btn btn-primary', type: 'button', onclick: () => sendNightAction({ type: 'spy', enabled: true }) }, 'Espionner les loups'),
-        h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => sendNightAction({ type: 'spy', enabled: false }) }, 'Rester cachée')));
+        h('button', { class: 'btn btn-primary', type: 'button', onclick: () => sendNightAction({ type: 'spy', enabled: true }) }, 'Ouvrir les yeux'),
+        h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => sendNightAction({ type: 'spy', enabled: false }) }, 'Fermer les yeux')));
+      if (view.spyEnabled && view.wolfVotes.length) {
+        const live = h('ul', { class: 'vote-list' });
+        for (const vote of view.wolfVotes) live.append(h('li', {}, `${vote.voterName} → ${vote.targetName}`));
+        card.append(h('h3', {}, 'Observation en direct'), live);
+      }
+      if (view.spyObservations.length) {
+        const history = h('ul', { class: 'vote-list' });
+        for (const observation of view.spyObservations) {
+          history.append(h('li', {}, `Nuit ${observation.night} : ${playerName(observation.voterId)} → ${playerName(observation.targetId)}`));
+        }
+        card.append(h('h3', {}, 'Déjà observé'), history);
+      }
       if (view.spyTargetId) {
         card.append(h('p', { class: 'note' }, `Vous avez surpris la meute : sa cible est ${playerName(view.spyTargetId)}.`));
       }
@@ -1133,6 +1173,17 @@ function renderVotePanel() {
     card.append(emptyState('Les morts ne votent plus.'));
     return card;
   }
+  if (pub.villageTieCandidateIds.length) {
+    if (view.playerId === pub.mayorId) {
+      card.append(h('p', {}, 'Le vote est à égalité. En tant que maire, choisissez le joueur éliminé.'));
+      card.append(pickGrid(pub.villageTieCandidateIds.map(playerById).filter((player) => player && player.id !== view.playerId), null, (id) => {
+        run(() => api('/api/actions/village-tie', { method: 'POST', body: { targetId: id, ...actorParams() } }));
+      }));
+    } else {
+      card.append(emptyState('Égalité : en attente du choix du maire…'));
+    }
+    return card;
+  }
   if (view.voteTargetId) {
     card.append(h('p', { class: 'note' }, `Votre vote : `, h('strong', {}, playerName(view.voteTargetId)), '. Vous pouvez le changer tant que le dépouillement n’a pas eu lieu.'));
   }
@@ -1157,11 +1208,12 @@ function renderRevealPanel() {
     card.append(emptyState('En attente du dépouillement…'));
     return card;
   }
-  if (result.tie || !result.eliminatedId) {
-    card.append(h('p', {}, 'Égalité des voix : personne ne quitte le village aujourd’hui.'));
+  if (!result.eliminatedId) {
+    card.append(h('p', {}, result.tie ? 'Égalité des voix : personne ne quitte le village aujourd’hui.' : 'Aucune majorité : personne ne quitte le village aujourd’hui.'));
   } else {
     const eliminated = playerById(result.eliminatedId);
     card.append(h('p', {}, h('strong', {}, eliminated ? eliminated.name : 'Un joueur'), ' a été désigné par le village.'));
+    if (result.tieBrokenByMayor) card.append(h('p', { class: 'note' }, 'Le maire a tranché entre les joueurs ex æquo.'));
     if (eliminated && eliminated.revealedRole) {
       card.append(h('p', { class: 'note' }, `Son rôle est révélé : `, h('strong', {}, eliminated.revealedRole.name), '.'));
     }
@@ -1238,6 +1290,7 @@ function renderPlayersCard() {
     if (!p.alive) badges.append(h('span', { class: 'chip chip-wolf' }, 'Éliminé'));
     if (p.claimed && !p.connected) badges.append(h('span', { class: 'chip' }, 'Hors ligne'));
     if (p.hasVoted) badges.append(h('span', { class: 'chip chip-amber' }, 'A voté'));
+    if (p.isMayor) badges.append(h('span', { class: 'chip chip-amber' }, 'Maire'));
     if (p.revealedRole) badges.append(h('span', { class: 'chip chip-role' }, p.revealedRole.name));
     if (voteCounts[p.id]) badges.append(h('span', { class: 'chip' }, `${voteCounts[p.id]} vote(s)`));
     if (S.you.playerId === p.id) badges.append(h('span', { class: 'chip chip-amber' }, 'Vous'));
@@ -1271,12 +1324,13 @@ function renderNarrativeCard() {
 
 function advanceLabel(pub) {
   switch (pub.phase) {
+    case 'mayor': return 'Forcer l’élection du maire';
     case 'night': {
       const labels = { thief: 'Voleur : passer les actions manquantes', cupid: 'Cupidon : passer les actions manquantes', loups: 'Loups : passer les actions manquantes', voyante: 'Voyante : passer les actions manquantes', sorciere: 'Sorcière : clore les actions manquantes' };
       return labels[pub.night ? pub.night.step : ''] || 'Avancer';
     }
     case 'day': return 'Ouvrir le vote';
-    case 'vote': return 'Forcer le dépouillement';
+    case 'vote': return pub.villageTieCandidateIds.length ? 'En attente du choix du maire' : 'Forcer le dépouillement';
     case 'reveal': return 'Lancer la nuit suivante';
     case 'hunter': return 'Passer les chasseurs';
     default: return 'Avancer';
@@ -1343,19 +1397,33 @@ function renderMasterPanel() {
     controls.append(h('button', {
       class: 'btn btn-primary', type: 'button', disabled: !ok,
       onclick: () => run(() => api('/api/master/start', { method: 'POST' })),
-    }, 'Lancer la partie'));
+    }, 'Distribuer les rôles et élire le maire'));
     card.append(controls);
     if (!ok) {
       const ul = h('ul', { class: 'checklist' });
       for (const c of checks.filter((x) => !x.ok)) ul.append(h('li', { class: 'check-ko' }, `✗ ${c.label}`));
       card.append(h('p', { class: 'note' }, 'Pour lancer :'), ul);
     }
-  } else if (['night', 'day', 'vote', 'reveal', 'hunter'].includes(pub.phase)) {
-    controls.append(h('button', {
-      class: 'btn btn-primary', type: 'button',
-      onclick: () => run(() => api('/api/master/advance', { method: 'POST' })),
-    }, advanceLabel(pub)));
+  } else if (['mayor', 'night', 'day', 'vote', 'reveal', 'hunter'].includes(pub.phase)) {
+    if (pub.phase === 'mayor') {
+      controls.append(twoStepButton(advanceLabel(pub), () => run(() => api('/api/master/advance', { method: 'POST' })), {
+        key: 'master.mayorAdvance', class: 'btn-primary', confirmLabel: `Confirmer avec ${pub.ballotCount} bulletin(s)`,
+      }));
+    } else {
+      controls.append(h('button', {
+        class: 'btn btn-primary', type: 'button',
+        disabled: pub.phase === 'vote' && pub.villageTieCandidateIds.length > 0,
+        onclick: () => run(() => api('/api/master/advance', { method: 'POST' })),
+      }, advanceLabel(pub)));
+    }
     card.append(controls);
+  }
+
+  if (pub.phase === 'vote' && pub.villageTieCandidateIds.length) {
+    card.append(h('p', { class: 'note' }, 'Si le maire ne répond pas, vous pouvez clore le vote sans élimination.'));
+    card.append(twoStepButton('Clore sans élimination', () => run(() => api('/api/master/village-tie-skip', { method: 'POST' })), {
+      key: 'master.villageTieSkip', class: 'btn-danger', confirmLabel: 'Confirmer : aucune élimination',
+    }));
   }
 
   const tieRow = masterWolfTieRow();

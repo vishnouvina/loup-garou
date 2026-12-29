@@ -36,6 +36,7 @@ export function serializePublic(state: GameState): PublicState {
         ? ROLES[player.roleId ?? 'villageois']
         : null,
       hasVoted: Boolean(state.votes[player.id]),
+      isMayor: state.mayorId === player.id,
     })),
     clients: state.clients.map((client) => ({
       id: client.id,
@@ -46,8 +47,14 @@ export function serializePublic(state: GameState): PublicState {
       isMaster: state.masterClientId === client.id,
     })),
     masterClientId: state.masterClientId,
-    night: state.night ? { number: state.night.number, step: state.night.step } : null,
-    votes: state.phase === 'vote' ? {} : { ...state.votes },
+    mayorId: state.mayorId,
+    mayorRound: state.mayorRound,
+    mayorCandidateIds: [...state.mayorCandidateIds],
+    mayorResults: state.mayorResults.map((result) => ({ ...result, votes: {}, voteCounts: { ...result.voteCounts }, candidateIds: [...result.candidateIds] })),
+    night: state.night && state.phase !== 'mayor' ? { number: state.night.number, step: state.night.step } : null,
+    votes: state.phase === 'vote' || state.phase === 'mayor' ? {} : { ...state.votes },
+    ballotCount: Object.keys(state.votes).length,
+    villageTieCandidateIds: [...state.villageTieCandidateIds],
     lastVoteResult: state.lastVoteResult,
     lastNightDeadIds: [...state.lastNightDeadIds],
     pendingHunters: state.settings.revealRoleOnDeath ? [...state.pendingHunters] : [],
@@ -71,6 +78,8 @@ function emptyPrivateView(): PlayerPrivateView {
     extraCards: [],
     wolfVotes: [],
     spyTargetId: null,
+    spyEnabled: false,
+    spyObservations: [],
     witchVictimIds: [],
     voteTargetId: null,
     hunterPending: false,
@@ -94,7 +103,7 @@ function expectedActionType(step: NightStep, player: Player): NightAction['type'
 
 function serializePlayerPrivate(state: GameState, player: Player | null, engine: GameEngine): PlayerPrivateView {
   if (!player) return emptyPrivateView();
-  const night = state.night;
+  const night = state.phase === 'mayor' ? null : state.night;
   const ownAction = night ? night.actions[player.id] : null;
   const isSpying = ownAction?.type === 'spy' && ownAction.enabled;
   const canSeePack = player.roleId === 'loup' || isSpying;
@@ -104,7 +113,7 @@ function serializePlayerPrivate(state: GameState, player: Player | null, engine:
     role: player.roleId ? ROLES[player.roleId] : null,
     originalRole: player.originalRoleId ? ROLES[player.originalRoleId] : null,
     loverIds: [...player.lovers],
-    wolfAllyIds: player.roleId === 'loup'
+    wolfAllyIds: player.roleId === 'loup' && state.phase !== 'mayor'
       ? state.players.filter((candidate) => candidate.roleId === 'loup').map((candidate) => candidate.id)
       : [],
     potions: player.roleId === 'sorciere' ? { ...player.potions } : null,
@@ -112,6 +121,8 @@ function serializePlayerPrivate(state: GameState, player: Player | null, engine:
     extraCards: engine.getExtraCards(player.id),
     wolfVotes: canSeePack && night?.step === 'loups' ? engine.getWolfVotes() : [],
     spyTargetId: isSpying ? night?.wolfTargetId ?? null : null,
+    spyEnabled: isSpying,
+    spyObservations: player.spyObservations.map((observation) => ({ ...observation })),
     witchVictimIds: player.roleId === 'sorciere' && night?.step === 'sorciere' ? engine.getWitchVictimIds() : [],
     voteTargetId: state.votes[player.id] ?? null,
     hunterPending: state.pendingHunters.includes(player.id),

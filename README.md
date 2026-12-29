@@ -8,7 +8,8 @@ Une adaptation locale et non officielle du Loup-Garou de Thiercelieux. Le Mac h�
 - Synchronisation temps réel par WebSocket, avec rechargement HTTP de secours.
 - Un seul écran maître : contrôles de partie et lecture audio. Les autres écrans restent des écrans publics ou des interfaces joueur.
 - Profils avec photo, code privé à 4 chiffres et journal privé.
-- Configuration du nombre de joueurs et des cartes, avec les 15 cartes demandées par défaut.
+- Configuration du nombre de joueurs et des cartes, avec 15 cartes et des rôles spéciaux uniques par défaut.
+- Élection du maire avant la première nuit et départage des égalités du village par le maire vivant.
 - Moteur de règles côté serveur : Voleur, Cupidon, loups, Petite Fille, Voyante, Sorcière, Chasseur, votes et victoires.
 - Mode passe-téléphone pour jouer avec un seul appareil.
 - Narration publique reformulée par Mistral LLM et voix Mistral TTS, avec repli local si l’API est indisponible.
@@ -64,15 +65,15 @@ Le salon commence avec **13 joueurs et 15 cartes**, donc deux cartes écartées 
 | Carte | Quantité |
 |---|---:|
 | Chasseur | 1 |
-| Cupidon | 2 |
+| Cupidon | 1 |
 | Simple Loup-Garou | 2 |
-| Petite Fille | 2 |
-| Simple Villageois | 2 |
-| Sorcière | 2 |
-| Voleur | 2 |
-| Voyante | 2 |
+| Petite Fille | 1 |
+| Simple Villageois | 7 |
+| Sorcière | 1 |
+| Voleur | 1 |
+| Voyante | 1 |
 
-Le nombre de joueurs est configurable de 6 à 18. Le paquet doit contenir le nombre de profils, plus zéro, une ou deux cartes écartées. Toutes les adaptations de règles sont documentées dans [docs/LIBERTIES.md](docs/LIBERTIES.md).
+Le nombre de joueurs est configurable de 6 à 18. Le paquet doit contenir le nombre de profils, plus zéro, une ou deux cartes écartées. Seuls les Loups-Garous et les Villageois peuvent être empilés ; chaque rôle spécial est limité à une carte. Après la distribution, le village élit son maire avant la première nuit. En cas d’égalité au vote du village, le maire vivant choisit entre les joueurs ex æquo. Toutes les adaptations de règles sont documentées dans [docs/LIBERTIES.md](docs/LIBERTIES.md).
 
 ## Confidentialité et réseau
 

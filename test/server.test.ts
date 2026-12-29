@@ -52,6 +52,10 @@ test('la console Mac protège la clé et les routes maître', async (t) => {
   const roomCode = server.state.roomCode;
   const first = await join(base, roomCode, 'Téléphone A');
   const second = await join(base, roomCode, 'Téléphone B');
+  const invalidRole = await api(base, '/api/lobby/roles/cupidon', { method: 'PUT', token: first.token, body: { count: 2 } });
+  assert.equal(invalidRole.status, 400);
+  const stackableRole = await api(base, '/api/lobby/roles/loup', { method: 'PUT', token: first.token, body: { count: 3 } });
+  assert.equal(stackableRole.status, 204);
 
   const forbidden = await api(base, '/api/master/start', { method: 'POST', token: first.token });
   assert.equal(forbidden.status, 403);
@@ -142,16 +146,39 @@ test('le mode passe-téléphone permet une partie sans profil réclamé sans dé
   assert.equal(started.status, 204, started.text);
 
   const masterState = await api(base, '/api/state', { token: master.token });
-  const masterData = masterState.data as { you: { sharedPlayers: Array<{ role: unknown }> }; public: { players: Array<{ revealedRole: unknown }> } };
+  const masterData = masterState.data as {
+    you: { sharedPlayers: Array<{ role: unknown }> };
+    public: { phase: string; night: unknown; mayorId: string | null; players: Array<{ id: string; revealedRole: unknown; isMayor: boolean }> };
+  };
   assert.equal(masterData.you.sharedPlayers.length, 6);
   assert.ok(masterData.you.sharedPlayers.every((player) => player.role !== null));
   assert.ok(masterData.public.players.every((player) => player.revealedRole === null));
+  assert.equal(masterData.public.phase, 'mayor');
+  assert.equal(masterData.public.night, null);
+
+  const candidate = masterData.public.players[0];
+  const other = masterData.public.players[1];
+  assert.ok(candidate && other);
+  for (const player of masterData.public.players) {
+    const targetId = player.id === candidate.id ? other.id : candidate.id;
+    const vote = await api(base, '/api/actions/mayor', {
+      method: 'POST', token: master.token, body: { playerId: player.id, targetId },
+    });
+    assert.equal(vote.status, 204, vote.text);
+  }
 
   const spectatorState = await api(base, '/api/state', { token: spectator.token });
-  const spectatorData = spectatorState.data as { you: { sharedPlayers: unknown[]; role: unknown }; public: { players: Array<{ revealedRole: unknown }> } };
+  const spectatorData = spectatorState.data as {
+    you: { sharedPlayers: unknown[]; role: unknown };
+    public: { phase: string; night: unknown; mayorId: string | null; players: Array<{ id: string; revealedRole: unknown; isMayor: boolean }> };
+  };
   assert.equal(spectatorData.you.sharedPlayers.length, 0);
   assert.equal(spectatorData.you.role, null);
   assert.ok(spectatorData.public.players.every((player) => player.revealedRole === null));
+  assert.equal(spectatorData.public.phase, 'night');
+  assert.notEqual(spectatorData.public.night, null);
+  assert.equal(spectatorData.public.mayorId, candidate.id);
+  assert.equal(spectatorData.public.players.find((player) => player.id === candidate.id)?.isMayor, true);
 });
 
 test('la partie et la configuration survivent à un redémarrage du serveur', async (t) => {

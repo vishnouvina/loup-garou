@@ -1,6 +1,6 @@
 'use strict';
 
-const PHASE_LABEL = { lobby: 'Salon', night: 'Nuit', day: 'Jour', vote: 'Vote', reveal: 'Révélation', hunter: 'Le Chasseur', game_over: 'Fin de partie' };
+const PHASE_LABEL = { lobby: 'Salon', mayor: 'Élection du maire', night: 'Nuit', day: 'Jour', vote: 'Vote', reveal: 'Révélation', hunter: 'Le Chasseur', game_over: 'Fin de partie' };
 const MODEL_PATTERN = /^[a-zA-Z0-9._-]{1,80}$/;
 
 let statusCache = null;
@@ -126,7 +126,7 @@ function renderStatus(data) {
   }
 
   el('host-key-status').textContent = data.hasApiKey
-    ? 'Clé API configurée : la narration vocale Mistral est active.'
+    ? 'Clé API configurée : la narration vocale en ligne est active.'
     : 'Aucune clé API : la narration utilisera la voix française de secours des écrans maître.';
   const errBox = el('host-narrator-error');
   if (data.narratorError) {
@@ -187,7 +187,7 @@ async function saveSettings(event) {
     el('set-apikey').value = '';
     if (result) {
       el('host-key-status').textContent = result.hasApiKey
-        ? 'Clé API configurée : la narration vocale Mistral est active.'
+        ? 'Clé API configurée : la narration vocale en ligne est active.'
         : 'Aucune clé API : voix de secours uniquement.';
     }
     toast('Paramètres enregistrés.', 'success');

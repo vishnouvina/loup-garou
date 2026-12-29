@@ -42,3 +42,43 @@ test('la sérialisation sépare rôles, tokens et audio du maître', () => {
   assert.deepEqual(hiddenHunter.public.pendingHunters, []);
   assert.equal(hiddenHunter.you.hunterPending, true);
 });
+
+test('la nuit, la meute et les bulletins restent cachés pendant l’élection du maire', () => {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state);
+  state.expectedPlayers = 6;
+  state.settings.sharedScreenMode = true;
+  state.roleCounts = { chasseur: 0, cupidon: 0, loup: 2, petite_fille: 0, villageois: 4, sorciere: 0, voleur: 0, voyante: 0 };
+  for (let index = 0; index < 6; index += 1) engine.addPlayer(`Joueur ${index}`, null, '1234');
+  const client = engine.addClient('Écran loup');
+  engine.startGame();
+
+  const wolves = state.players.filter((player) => player.roleId === 'loup');
+  assert.equal(wolves.length, 2);
+  engine.claimPlayer(client.id, wolves[0]!.id, '1234');
+  let privateState = serializeForClient(state, client, engine);
+  assert.deepEqual(privateState.you.wolfAllyIds, []);
+  let publicState = serializePublic(state);
+  assert.equal(publicState.phase, 'mayor');
+  assert.equal(publicState.night, null);
+  assert.ok(publicState.players.every((player) => player.revealedRole === null));
+
+  const first = state.players[0];
+  const second = state.players[1];
+  assert.ok(first && second);
+  for (const [index, voter] of state.players.entries()) {
+    const targetId = voter.id === second.id ? first.id : second.id;
+    engine.submitMayorVote(voter.id, targetId);
+    publicState = serializePublic(state);
+    assert.deepEqual(publicState.votes, {});
+    if (index === 0) assert.equal(publicState.ballotCount, 1);
+  }
+  assert.equal(publicState.ballotCount, 0);
+  assert.equal(publicState.phase, 'night');
+  assert.equal(publicState.mayorId, second.id);
+  assert.deepEqual(publicState.mayorResults[0]?.votes, {});
+  assert.equal(publicState.mayorResults[0]?.voteCounts[second.id], 5);
+  assert.equal(publicState.mayorResults[0]?.voteCounts[first.id], 1);
+  privateState = serializeForClient(state, client, engine);
+  assert.deepEqual(new Set(privateState.you.wolfAllyIds), new Set(wolves.map((player) => player.id)));
+});

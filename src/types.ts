@@ -11,7 +11,7 @@ export const ROLE_IDS = [
 
 export type RoleId = (typeof ROLE_IDS)[number];
 export type Team = 'village' | 'loups';
-export type Phase = 'lobby' | 'night' | 'day' | 'vote' | 'reveal' | 'hunter' | 'game_over';
+export type Phase = 'lobby' | 'mayor' | 'night' | 'day' | 'vote' | 'reveal' | 'hunter' | 'game_over';
 export type NightStep = 'thief' | 'cupid' | 'loups' | 'voyante' | 'sorciere';
 export type Winner = 'village' | 'loups' | 'amoureux' | 'egalite';
 
@@ -36,6 +36,12 @@ export interface Potions {
   poison: boolean;
 }
 
+export interface SpyObservation {
+  night: number;
+  voterId: string;
+  targetId: string;
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -48,6 +54,7 @@ export interface Player {
   lovers: string[];
   potions: Potions;
   hasShot: boolean;
+  spyObservations: SpyObservation[];
   privateNotes: PrivateNote[];
   createdAt: string;
 }
@@ -65,7 +72,7 @@ export interface Client {
 export type NightAction =
   | { type: 'thief'; keep: boolean; extraIndex: number | null }
   | { type: 'cupid'; loverIds: [string, string] }
-  | { type: 'wolf'; targetId: string; suspectId: string | null }
+  | { type: 'wolf'; targetId: string }
   | { type: 'spy'; enabled: boolean }
   | { type: 'seer'; targetId: string }
   | { type: 'witch'; healTargetId: string | null; poisonTargetId: string | null };
@@ -79,7 +86,6 @@ export interface NightState {
   actions: Record<string, NightAction>;
   skippedIds: string[];
   wolfTargetId: string | null;
-  spottedIds: string[];
   healed: boolean;
   poisonedIds: string[];
   deadIds: string[];
@@ -90,6 +96,16 @@ export interface VoteResult {
   votes: Record<string, string>;
   eliminatedId: string | null;
   deadIds: string[];
+  tie: boolean;
+  tieBrokenByMayor: boolean;
+}
+
+export interface MayorResult {
+  round: number;
+  votes: Record<string, string>;
+  voteCounts: Record<string, number>;
+  candidateIds: string[];
+  mayorId: string | null;
   tie: boolean;
 }
 
@@ -120,8 +136,13 @@ export interface GameState {
   players: Player[];
   clients: Client[];
   masterClientId: string | null;
+  mayorId: string | null;
+  mayorRound: number;
+  mayorCandidateIds: string[];
+  mayorResults: MayorResult[];
   night: NightState | null;
   votes: Record<string, string>;
+  villageTieCandidateIds: string[];
   lastVoteResult: VoteResult | null;
   lastNightDeadIds: string[];
   pendingHunters: string[];
@@ -142,6 +163,7 @@ export interface PublicPlayer {
   claimed: boolean;
   revealedRole: RoleDefinition | null;
   hasVoted: boolean;
+  isMayor: boolean;
 }
 
 export interface PublicClient {
@@ -165,8 +187,14 @@ export interface PublicState {
   players: PublicPlayer[];
   clients: PublicClient[];
   masterClientId: string | null;
+  mayorId: string | null;
+  mayorRound: number;
+  mayorCandidateIds: string[];
+  mayorResults: MayorResult[];
   night: { number: number; step: NightStep } | null;
   votes: Record<string, string>;
+  ballotCount: number;
+  villageTieCandidateIds: string[];
   lastVoteResult: VoteResult | null;
   lastNightDeadIds: string[];
   pendingHunters: string[];
@@ -195,6 +223,8 @@ export interface PlayerPrivateView {
   extraCards: RoleDefinition[];
   wolfVotes: WolfVoteView[];
   spyTargetId: string | null;
+  spyEnabled: boolean;
+  spyObservations: SpyObservation[];
   witchVictimIds: string[];
   voteTargetId: string | null;
   hunterPending: boolean;
@@ -217,7 +247,7 @@ export interface ClientState {
 }
 
 export interface NarratorContext {
-  kind: 'night' | 'dawn' | 'vote' | 'game_over' | 'lobby';
+  kind: 'night' | 'dawn' | 'vote' | 'mayor' | 'game_over' | 'lobby';
   facts: Record<string, unknown>;
 }
 

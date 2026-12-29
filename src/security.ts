@@ -42,6 +42,7 @@ export function buildPlayer(name: string, photo: string | null, pin: string): Pl
     lovers: [],
     potions: { heal: true, poison: true },
     hasShot: false,
+    spyObservations: [],
     privateNotes: [],
     createdAt: new Date().toISOString(),
   };

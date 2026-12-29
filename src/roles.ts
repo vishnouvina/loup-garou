@@ -31,7 +31,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     name: 'Petite Fille',
     team: 'village',
     description: 'Un regard derrière les arbres.',
-    rule: 'Peut espionner les loups. Si un loup la désigne comme suspecte alors qu’elle espionne, elle meurt dans la nuit.',
+    rule: 'Pendant le vote des loups, peut ouvrir les yeux à tout moment pour découvrir leur cible. Aucun suspect ni mort liée à l’espionnage.',
     accent: '#7ca6a0',
   },
   villageois: {
@@ -70,14 +70,37 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
 
 export const DEFAULT_ROLE_COUNTS: Record<RoleId, number> = {
   chasseur: 1,
-  cupidon: 2,
+  cupidon: 1,
   loup: 2,
-  petite_fille: 2,
-  villageois: 2,
-  sorciere: 2,
-  voleur: 2,
-  voyante: 2,
+  petite_fille: 1,
+  villageois: 7,
+  sorciere: 1,
+  voleur: 1,
+  voyante: 1,
 };
+
+export function maxCountForRole(roleId: RoleId): number {
+  return roleId === 'loup' || roleId === 'villageois' ? 18 : 1;
+}
+
+export function normalizeRoleCounts(counts: Record<RoleId, number>): Record<RoleId, number> {
+  const normalized = { ...counts };
+  let transferred = 0;
+  for (const roleId of ROLE_IDS) {
+    const current = Math.max(0, Math.floor(normalized[roleId] ?? 0));
+    const maximum = maxCountForRole(roleId);
+    if (current > maximum) {
+      transferred += current - maximum;
+      normalized[roleId] = maximum;
+    } else {
+      normalized[roleId] = current;
+    }
+  }
+  if (transferred > 0) {
+    normalized.villageois = Math.min(maxCountForRole('villageois'), normalized.villageois + transferred);
+  }
+  return normalized;
+}
 
 export function roleList(): RoleDefinition[] {
   return ROLE_IDS.map((id) => ROLES[id]);
