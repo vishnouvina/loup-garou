@@ -39,25 +39,68 @@ function fmtTime(iso) {
 function toast(message, kind = 'error') {
   const box = document.getElementById('toasts');
   if (!box) return;
-  const node = h('div', { class: `toast toast-${kind}`, role: 'status' }, message);
+  const node = h('div', { class: `toast toast-${kind}`, role: kind === 'error' ? 'alert' : 'status' }, message);
   box.append(node);
   setTimeout(() => node.classList.add('toast-out'), 4200);
   setTimeout(() => node.remove(), 5200);
 }
 
+async function copyText(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+    return true;
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = value;
+    area.setAttribute('readonly', '');
+    document.body.append(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    area.remove();
+    return ok;
+  }
+}
+
 function showPinModal(pin, name) {
   const root = document.getElementById('modal-root');
   root.replaceChildren();
-  const close = () => root.replaceChildren();
+  const previouslyFocused = document.activeElement;
+  const close = () => {
+    root.replaceChildren();
+    document.removeEventListener('keydown', onKeydown, true);
+    if (previouslyFocused && previouslyFocused.focus) previouslyFocused.focus();
+  };
+  const focusables = () => [...root.querySelectorAll('button')].filter((node) => !node.disabled);
+  const onKeydown = (event) => {
+    if (event.key === 'Escape') { event.preventDefault(); close(); return; }
+    if (event.key !== 'Tab') return;
+    const items = focusables();
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  };
+  const confirm = h('button', { class: 'btn btn-primary btn-big', type: 'button', onclick: close }, 'J’ai noté le code');
+  const copy = h('button', {
+    class: 'btn btn-ghost btn-big', type: 'button',
+    onclick: async () => {
+      const copied = await copyText(pin);
+      toast(copied ? 'Code copié.' : 'Copie impossible : notez le code avant de fermer.', copied ? 'success' : 'error');
+    },
+  }, 'Copier le code');
   const card = h('div', { class: 'modal-card' },
     h('h2', {}, 'Code privé du profil'),
     h('p', {}, 'Transmettez ce code à ', h('strong', {}, name), ' : il lui permettra de revendiquer son profil sur son écran.'),
     h('p', { class: 'pin-display' }, pin),
     h('p', { class: 'note' }, 'Ce code ne sera plus affiché. Sans lui, l’écran maître peut en générer un nouveau dans le salon.'),
-    h('button', { class: 'btn btn-primary btn-big', type: 'button', onclick: close }, 'J’ai noté le code'));
+    copy,
+    confirm);
   const overlay = h('div', { class: 'modal-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Code privé du profil' }, card);
-  overlay.addEventListener('click', (event) => { if (event.target === overlay) close(); });
   root.append(overlay);
+  document.addEventListener('keydown', onKeydown, true);
+  confirm.focus();
 }
 
 const ROLE_IDS = ['chasseur', 'cupidon', 'loup', 'petite_fille', 'villageois', 'sorciere', 'voleur', 'voyante'];
@@ -117,6 +160,9 @@ const slotSignatures = new Map();
 
 const ui = {
   form: {},
+  busy: new Set(),
+  narrativeScroll: 0,
+  narrativeAtBottom: true,
   photoData: null,
   claimFor: null,
   confirm: {},
@@ -150,6 +196,29 @@ async function api(path, { method = 'GET', body } = {}) {
     throw err;
   }
   return data;
+}
+
+function busy(key) {
+  return Boolean(key) && ui.busy.has(key);
+}
+
+function syncBusyFlag() {
+  const main = document.getElementById('main');
+  if (main) main.setAttribute('aria-busy', ui.busy.size ? 'true' : 'false');
+}
+
+async function runAction(key, fn, opts = {}) {
+  if (busy(key)) return null;
+  if (key) ui.busy.add(key);
+  syncBusyFlag();
+  render();
+  try {
+    return await run(fn, opts);
+  } finally {
+    if (key) ui.busy.delete(key);
+    syncBusyFlag();
+    render();
+  }
 }
 
 async function run(fn, { refresh = true } = {}) {
@@ -463,6 +532,7 @@ function twoStepButton(label, onConfirm, opts = {}) {
     class: `btn ${opts.class || 'btn-ghost'}`,
     type: 'button',
     disabled: Boolean(opts.disabled),
+    'aria-live': 'polite',
     onclick: async () => {
       if (!armed) {
         ui.confirm[key] = true;
@@ -507,25 +577,40 @@ function roleIcon(roleId) {
   return icon;
 }
 
+function focusLabel(el) {
+  return `${el.tagName}|${(el.textContent || '').trim()}|${el.getAttribute('aria-label') || ''}`;
+}
+
 function captureFocus() {
   const el = document.activeElement;
   const main = document.getElementById('main');
-  if (el && el.dataset && el.dataset.model && main && main.contains(el)) {
+  if (!el || !main || !main.contains(el)) return null;
+  if (el.dataset && el.dataset.model) {
     let start = null; let end = null;
     try { start = el.selectionStart; end = el.selectionEnd; } catch {  }
-    return { key: el.dataset.model, start, end };
+    return { kind: 'model', key: el.dataset.model, start, end };
+  }
+  if (el.matches('button, a[href], select')) {
+    return { kind: 'label', key: focusLabel(el) };
   }
   return null;
 }
 
 function restoreFocus(focus) {
   if (!focus) return;
-  const el = document.querySelector(`[data-model="${CSS.escape(focus.key)}"]`);
-  if (el) {
+  if (focus.kind === 'model') {
+    const el = document.querySelector(`[data-model="${CSS.escape(focus.key)}"]`);
+    if (!el) return;
     el.focus();
     if (focus.start !== null && focus.start !== undefined) {
       try { el.setSelectionRange(focus.start, focus.end); } catch {  }
     }
+    return;
+  }
+  const main = document.getElementById('main');
+  if (!main) return;
+  for (const el of main.querySelectorAll('button, a[href], select')) {
+    if (focusLabel(el) === focus.key) { el.focus(); return; }
   }
 }
 
@@ -636,33 +721,44 @@ function renderJoinCard() {
       placeholder: 'Ex. 7K2M', maxlength: 4, autocapitalize: 'characters', autocomplete: 'off',
     }));
   } else {
-    card.append(h('p', { class: 'note' }, `Salon `, h('strong', {}, roomCode)));
+    card.append(h('p', { class: 'note' }, 'Salon ', h('strong', {}, roomCode)));
+    card.append(h('button', {
+      class: 'btn btn-ghost', type: 'button', disabled: busy('join'),
+      onclick: () => {
+        roomCode = '';
+        ui.form.joinRoom = '';
+        ui.form.joinName = '';
+        history.replaceState(null, '', location.pathname);
+        render();
+      },
+    }, 'Changer de salon'));
   }
   card.append(field('Nom de cet écran', 'joinName', {
     placeholder: 'Ex. Téléphone de Camille', maxlength: 24, autocomplete: 'off',
   }));
-  card.append(h('button', { class: 'btn btn-primary btn-big', type: 'button', onclick: submitJoin }, 'Rejoindre le salon'));
+  card.append(h('button', { class: 'btn btn-primary btn-big', type: 'button', onclick: submitJoin, disabled: busy('join') }, 'Rejoindre le salon'));
   return card;
 }
 
 async function submitJoin() {
   const name = (ui.form.joinName || '').trim();
-  if (!roomCode) {
+  let target = roomCode;
+  if (!target) {
     const code = (ui.form.joinRoom || '').trim().toUpperCase();
     if (code.length < 4) { toast('Entrez le code à 4 caractères affiché sur la console Mac.'); return; }
-    roomCode = code;
-    history.replaceState(null, '', `?room=${encodeURIComponent(code)}`);
+    target = code;
   }
   if (name.length < 2 || name.length > 24) { toast('Le nom de l’écran doit contenir entre 2 et 24 caractères.'); return; }
-  const result = await run(() => api('/api/session', { method: 'POST', body: { roomCode, name } }), { refresh: false });
-  if (result && result.token) {
-    token = result.token;
-    clientId = result.clientId;
-    localStorage.setItem(`lg.token.${roomCode}`, token);
-    localStorage.setItem(`lg.name.${roomCode}`, name);
-    applyState(result.state);
-    connectWs();
-  }
+  const result = await runAction('join', () => api('/api/session', { method: 'POST', body: { roomCode: target, name } }), { refresh: false });
+  if (!result || !result.token) return;
+  token = result.token;
+  clientId = result.clientId;
+  roomCode = target;
+  history.replaceState(null, '', `?room=${encodeURIComponent(target)}`);
+  localStorage.setItem(`lg.token.${target}`, token);
+  localStorage.setItem(`lg.name.${target}`, name);
+  applyState(result.state);
+  connectWs();
 }
 
 function lobbyChecks(pub) {
@@ -740,7 +836,7 @@ async function addProfile() {
   if (pin && !/^\d{4}$/.test(pin)) { toast('Le code privé doit contenir exactement 4 chiffres (ou laisser vide pour un code généré).'); return; }
   const body = { name, photo: ui.photoData || null };
   if (pin) body.pin = pin;
-  const result = await run(() => api('/api/players', { method: 'POST', body }));
+  const result = await runAction('addProfile', () => api('/api/players', { method: 'POST', body }));
   if (result && result.pin) {
     ui.form.newName = '';
     ui.form.newPin = '';
@@ -765,8 +861,8 @@ function renderProfileItem(p) {
   const actions = h('div', { class: 'profile-actions' });
   if (you.playerId === p.id) {
     actions.append(h('button', {
-      class: 'btn btn-ghost', type: 'button',
-      onclick: () => run(() => api(`/api/players/${encodeURIComponent(p.id)}/unclaim`, { method: 'POST' })),
+      class: 'btn btn-ghost', type: 'button', disabled: busy('unclaim'),
+      onclick: () => runAction('unclaim', () => api(`/api/players/${encodeURIComponent(p.id)}/unclaim`, { method: 'POST' })),
     }, 'Se désassocier'));
   } else if (!p.claimed) {
     actions.append(h('button', {
@@ -778,13 +874,13 @@ function renderProfileItem(p) {
     actions.append(h('button', {
       class: 'btn btn-ghost', type: 'button',
       onclick: async () => {
-        const result = await run(() => api(`/api/players/${encodeURIComponent(p.id)}/reset-pin`, { method: 'POST' }));
+        const result = await runAction(`resetPin.${p.id}`, () => api(`/api/players/${encodeURIComponent(p.id)}/reset-pin`, { method: 'POST' }));
         if (result && result.pin) showPinModal(result.pin, p.name);
       },
     }, 'Nouveau PIN'));
   }
-  actions.append(twoStepButton('Supprimer', () => run(() => api(`/api/players/${encodeURIComponent(p.id)}`, { method: 'DELETE' })), {
-    key: `del.${p.id}`, class: 'btn-danger', confirmLabel: 'Confirmer ?',
+  actions.append(twoStepButton('Supprimer', () => runAction(`del.${p.id}`, () => api(`/api/players/${encodeURIComponent(p.id)}`, { method: 'DELETE' })), {
+    key: `del.${p.id}`, class: 'btn-danger', confirmLabel: 'Confirmer ?', disabled: busy(`del.${p.id}`),
   }));
   item.append(actions);
   if (ui.claimFor === p.id) {
@@ -800,9 +896,10 @@ function renderProfileItem(p) {
         onclick: async () => {
           const pin = (ui.form[pinModel] || '').trim();
           if (!/^\d{4}$/.test(pin)) { toast('Le code privé contient exactement 4 chiffres.'); return; }
-          const result = await run(() => api(`/api/players/${encodeURIComponent(p.id)}/claim`, { method: 'POST', body: { pin } }));
+          const result = await runAction(`claim.${p.id}`, () => api(`/api/players/${encodeURIComponent(p.id)}/claim`, { method: 'POST', body: { pin } }));
           if (result) { ui.claimFor = null; ui.form[pinModel] = ''; toast(`Profil ${p.name} revendiqué.`, 'success'); }
         },
+        disabled: busy(`claim.${p.id}`),
       }, 'Valider')));
   }
   return item;
@@ -834,7 +931,7 @@ function renderProfilesCard() {
       h('label', { class: 'field' }, h('span', {}, 'Photo (facultative)'), fileInput),
       ui.photoData ? h('img', { class: 'photo-preview', src: ui.photoData, alt: 'Aperçu du profil' }) : null,
       ui.photoData ? h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => { ui.photoData = null; render(); } }, 'Retirer la photo') : null,
-      h('button', { class: 'btn btn-primary', type: 'button', onclick: addProfile }, 'Ajouter ce profil'));
+      h('button', { class: 'btn btn-primary', type: 'button', onclick: addProfile, disabled: busy('addProfile') }, 'Ajouter ce profil'));
     card.append(form);
   }
   if (pub.players.length) {
@@ -907,7 +1004,8 @@ function renderClientsCard() {
     if (!pub.masterClientId) {
       card.append(h('button', {
         class: 'btn', type: 'button',
-        onclick: () => run(() => api('/api/master/claim', { method: 'POST' })),
+        onclick: () => runAction('masterClaim', () => api('/api/master/claim', { method: 'POST' })),
+        disabled: busy('masterClaim'),
       }, 'Devenir l’écran maître'));
     } else {
       const master = pub.clients.find((c) => c.id === pub.masterClientId);
@@ -1014,7 +1112,8 @@ function renderActionPanel() {
 }
 
 function sendNightAction(action) {
-  return run(() => api('/api/actions/night', { method: 'POST', body: { action, ...actorParams() } }));
+  const key = action.type === 'spy' ? null : `night.${action.type}`;
+  return runAction(key, () => api('/api/actions/night', { method: 'POST', body: { action, ...actorParams() } }));
 }
 
 function livingOthers(view, { excludeIds = [] } = {}) {
@@ -1043,13 +1142,19 @@ function renderMayorPanel() {
     && player.id !== view.playerId
     && (pub.mayorRound === 1 || pub.mayorCandidateIds.includes(player.id)));
   card.append(pickGrid(candidates, view.voteTargetId, (id) => {
-    run(() => api('/api/actions/mayor', { method: 'POST', body: { targetId: id, ...actorParams() } }));
+    runAction('mayorVote', () => api('/api/actions/mayor', { method: 'POST', body: { targetId: id, ...actorParams() } }));
   }));
   if (pub.mayorResults.length) {
     const history = h('ul', { class: 'vote-list' });
     for (const result of pub.mayorResults) {
       const winner = result.mayorId ? playerName(result.mayorId) : 'Égalité';
-      history.append(h('li', {}, `Tour ${result.round} : ${winner} · ${Object.values(result.voteCounts || {}).reduce((sum, count) => sum + count, 0)} bulletin(s)`));
+      const counts = Object.entries(result.voteCounts || {}).sort((a, b) => b[1] - a[1]);
+      const total = counts.reduce((sum, [, count]) => sum + count, 0);
+      const counters = h('div', { class: 'chip-row' });
+      for (const [candidateId, count] of counts) {
+        counters.append(h('span', { class: 'chip' }, `${playerName(candidateId)} : ${count}`));
+      }
+      history.append(h('li', {}, h('strong', {}, `Tour ${result.round} — ${winner}`), ` · ${total} bulletin(s)`, counters));
     }
     card.append(h('h3', {}, 'Tours précédents'), history);
   }
@@ -1255,7 +1360,7 @@ function renderVotePanel() {
     if (view.playerId === pub.mayorId) {
       card.append(h('p', {}, 'Le vote est à égalité. En tant que maire, choisissez le joueur éliminé.'));
       card.append(pickGrid(pub.villageTieCandidateIds.map(playerById).filter((player) => player && player.id !== view.playerId), null, (id) => {
-        run(() => api('/api/actions/village-tie', { method: 'POST', body: { targetId: id, ...actorParams() } }));
+        runAction('villageTie', () => api('/api/actions/village-tie', { method: 'POST', body: { targetId: id, ...actorParams() } }));
       }));
     } else {
       card.append(emptyState('Égalité : en attente du choix du maire…'));
@@ -1271,7 +1376,7 @@ function renderVotePanel() {
     grid.append(h('button', {
       class: `pick ${view.voteTargetId === p.id ? 'pick-selected' : ''}`,
       type: 'button',
-      onclick: () => run(() => api('/api/actions/vote', { method: 'POST', body: { targetId: p.id, ...actorParams() } })),
+      onclick: () => runAction('vote', () => api('/api/actions/vote', { method: 'POST', body: { targetId: p.id, ...actorParams() } })),
     }, avatarOf(p), h('span', { class: 'pick-name' }, p.name), p.hasVoted ? h('span', { class: 'chip chip-amber' }, 'a voté') : null));
   }
   card.append(grid);
@@ -1333,13 +1438,13 @@ function renderHunterPanel() {
   for (const p of livingOthers(view)) {
     grid.append(h('button', {
       class: 'pick', type: 'button',
-      onclick: () => run(() => api('/api/actions/hunter', { method: 'POST', body: { targetId: p.id, ...actorParams() } })),
+      onclick: () => runAction('hunter', () => api('/api/actions/hunter', { method: 'POST', body: { targetId: p.id, ...actorParams() } })),
     }, avatarOf(p), h('span', { class: 'pick-name' }, p.name)));
   }
   card.append(grid, h('div', { class: 'btn-row' },
     h('button', {
       class: 'btn btn-ghost', type: 'button',
-      onclick: () => run(() => api('/api/actions/hunter', { method: 'POST', body: { targetId: null, ...actorParams() } })),
+      onclick: () => runAction('hunter', () => api('/api/actions/hunter', { method: 'POST', body: { targetId: null, ...actorParams() } })),
     }, 'Passer mon tir')));
   return card;
 }
@@ -1397,6 +1502,10 @@ function renderNarrativeCard() {
     return card;
   }
   const list = h('ol', { class: 'narrative-list' });
+  list.addEventListener('scroll', () => {
+    ui.narrativeScroll = list.scrollTop;
+    ui.narrativeAtBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  });
   for (const item of items) {
     list.append(h('li', { class: 'narrative-item' },
       h('div', { class: 'narrative-meta' },
@@ -1406,7 +1515,9 @@ function renderNarrativeCard() {
       h('p', {}, item.text)));
   }
   card.append(list);
-  requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; });
+  requestAnimationFrame(() => {
+    list.scrollTop = ui.narrativeAtBottom ? list.scrollHeight : ui.narrativeScroll;
+  });
   return card;
 }
 
@@ -1432,7 +1543,8 @@ function masterWolfTieRow() {
   for (const target of targets) {
     row.append(h('button', {
       class: 'btn btn-wolf', type: 'button',
-      onclick: () => run(() => api('/api/master/wolf-tie', { method: 'POST', body: { targetId: target.targetId } })),
+      onclick: () => runAction(`wolfTie.${target.targetId}`, () => api('/api/master/wolf-tie', { method: 'POST', body: { targetId: target.targetId } })),
+      disabled: busy(`wolfTie.${target.targetId}`),
     }, `Trancher : ${target.targetName}`));
   }
   return row;
@@ -1482,7 +1594,7 @@ function renderGlobalVotePanel(pub) {
   };
   const wrap = h('div', {},
     h('h3', {}, 'Vote global de table'),
-    h('p', { class: 'note' }, `${pub.ballotCount} bulletin(s) individuel(s) reçu(s). Vous pouvez aussi annoncer le résultat décide autour de la table.`));
+    h('p', { class: 'note' }, `${pub.ballotCount} bulletin(s) individuel(s) reçu(s). Vous pouvez aussi annoncer le résultat décidé autour de la table.`));
   wrap.append(pickGrid(pub.players.filter((player) => player.alive), selected, choose));
   wrap.append(h('div', { class: 'btn-row' },
     h('button', {
@@ -1493,7 +1605,7 @@ function renderGlobalVotePanel(pub) {
       const targetId = selected === 'none' ? null : selected;
       ui.globalVoteTarget = null;
       ui.globalVoteChoiceMade = false;
-      return run(() => api('/api/master/global-vote', { method: 'POST', body: { targetId } }));
+      return runAction('masterGlobalVote', () => api('/api/master/global-vote', { method: 'POST', body: { targetId } }));
     }, {
       key: 'masterGlobalVote', class: 'btn-primary', disabled: !ui.globalVoteChoiceMade,
       confirmLabel: `Confirmer : ${selectedName || 'choix invalide'} (${pub.ballotCount} bulletin(s))`,
@@ -1514,7 +1626,8 @@ function renderMasterPanel() {
     const ok = checks.every((c) => c.ok);
     controls.append(h('button', {
       class: 'btn btn-primary', type: 'button', disabled: !ok,
-      onclick: () => run(() => api('/api/master/start', { method: 'POST' })),
+      onclick: () => runAction('masterStart', () => api('/api/master/start', { method: 'POST' })),
+      disabled: busy('masterStart'),
     }, 'Distribuer les rôles et élire le maire'));
     card.append(controls);
     if (!ok) {
@@ -1524,24 +1637,26 @@ function renderMasterPanel() {
     }
   } else if (S.you.masterActionPending) {
     controls.append(h('button', {
-      class: 'btn btn-primary', type: 'button',
-      onclick: () => run(() => api('/api/master/advance', { method: 'POST' })),
+      class: 'btn btn-primary', type: 'button', disabled: busy('masterAdvance'),
+      onclick: () => runAction('masterAdvance', () => api('/api/master/advance', { method: 'POST' })),
     }, 'Passer l’action en attente'));
     card.append(controls);
   } else if (['mayor', 'night', 'day', 'vote', 'reveal', 'hunter'].includes(pub.phase)) {
     if (pub.phase === 'mayor') {
-      controls.append(twoStepButton(advanceLabel(pub), () => run(() => api('/api/master/advance', { method: 'POST' })), {
-        key: 'master.mayorAdvance', class: 'btn-primary', confirmLabel: `Confirmer avec ${pub.ballotCount} bulletin(s)`,
+      controls.append(twoStepButton(advanceLabel(pub), () => runAction('masterAdvance', () => api('/api/master/advance', { method: 'POST' })), {
+        key: 'master.mayorAdvance', class: 'btn-primary', disabled: busy('masterAdvance'),
+        confirmLabel: `Confirmer avec ${pub.ballotCount} bulletin(s)`,
       }));
     } else if (pub.phase === 'vote') {
-      controls.append(twoStepButton(advanceLabel(pub), () => run(() => api('/api/master/advance', { method: 'POST' })), {
-        key: 'master.voteAdvance', class: 'btn-primary', disabled: pub.villageTieCandidateIds.length > 0,
+      controls.append(twoStepButton(advanceLabel(pub), () => runAction('masterAdvance', () => api('/api/master/advance', { method: 'POST' })), {
+        key: 'master.voteAdvance', class: 'btn-primary',
+        disabled: busy('masterAdvance') || pub.villageTieCandidateIds.length > 0,
         confirmLabel: `Confirmer avec ${pub.ballotCount} bulletin(s)`,
       }));
     } else {
       controls.append(h('button', {
-        class: 'btn btn-primary', type: 'button',
-        onclick: () => run(() => api('/api/master/advance', { method: 'POST' })),
+        class: 'btn btn-primary', type: 'button', disabled: busy('masterAdvance'),
+        onclick: () => runAction('masterAdvance', () => api('/api/master/advance', { method: 'POST' })),
       }, advanceLabel(pub)));
     }
     card.append(controls);
@@ -1549,8 +1664,9 @@ function renderMasterPanel() {
 
   if (pub.phase === 'vote' && pub.villageTieCandidateIds.length) {
     card.append(h('p', { class: 'note' }, 'Si le maire ne répond pas, vous pouvez clore le vote sans élimination.'));
-    card.append(twoStepButton('Clore sans élimination', () => run(() => api('/api/master/village-tie-skip', { method: 'POST' })), {
-      key: 'master.villageTieSkip', class: 'btn-danger', confirmLabel: 'Confirmer : aucune élimination',
+    card.append(twoStepButton('Clore sans élimination', () => runAction('masterTieSkip', () => api('/api/master/village-tie-skip', { method: 'POST' })), {
+      key: 'master.villageTieSkip', class: 'btn-danger', disabled: busy('masterTieSkip'),
+      confirmLabel: 'Confirmer : aucune élimination',
     }));
   }
 
@@ -1576,12 +1692,13 @@ function renderMasterPanel() {
   card.append(h('div', { class: 'btn-row' },
     select,
     h('button', {
-      class: 'btn', type: 'button', disabled: !ui.form.transferTo,
-      onclick: () => run(() => api('/api/master/transfer', { method: 'POST', body: { clientId: ui.form.transferTo } })),
+      class: 'btn', type: 'button', disabled: !ui.form.transferTo || busy('masterTransfer'),
+      onclick: () => runAction('masterTransfer', () => api('/api/master/transfer', { method: 'POST', body: { clientId: ui.form.transferTo } })),
     }, 'Transférer le rôle de maître')));
   card.append(h('div', { class: 'btn-row' },
-    twoStepButton('Réinitialiser la partie', () => run(() => api('/api/master/restart', { method: 'POST' })), {
-      key: 'master.restart', class: 'btn-danger', confirmLabel: 'Confirmer la réinitialisation',
+    twoStepButton('Réinitialiser la partie', () => runAction('masterRestart', () => api('/api/master/restart', { method: 'POST' })), {
+      key: 'master.restart', class: 'btn-danger', disabled: busy('masterRestart'),
+      confirmLabel: 'Confirmer la réinitialisation',
     })));
 
   card.append(renderAudioPanel());
