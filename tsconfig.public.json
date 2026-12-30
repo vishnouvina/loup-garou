@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "types": []
   },
-  "files": ["public/app.js", "public/bootstrap.js"]
+  "files": ["public/app.js", "public/bootstrap.js", "public/preview.js"]
 }

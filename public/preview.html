@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Preview locale · Loup-Garou Thiercelieux</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .preview-notice {
+      max-width: 1180px;
+      margin: 12px auto 0;
+      padding: 10px 14px;
+      color: var(--parchment);
+      background: rgba(201, 139, 75, 0.12);
+      border: 1px solid rgba(224, 179, 126, 0.35);
+      border-radius: var(--radius);
+      font-size: 0.9rem;
+    }
+    .preview-nav {
+      display: flex;
+      gap: 8px;
+      max-width: 1180px;
+      margin: 12px auto 0;
+      padding: 0 12px;
+      overflow-x: auto;
+    }
+    .preview-nav button {
+      flex: none;
+      padding: 9px 13px;
+      color: var(--parchment);
+      background: var(--ink-soft);
+      border: 1px solid var(--line-strong);
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .preview-nav button[aria-selected="true"] {
+      color: var(--ink);
+      background: var(--amber-soft);
+      border-color: var(--amber-soft);
+    }
+    .preview-screen[hidden] { display: none; }
+    .preview-action-note {
+      position: fixed;
+      z-index: 60;
+      right: 16px;
+      bottom: 16px;
+      left: 16px;
+      max-width: 560px;
+      margin: auto;
+      padding: 12px 16px;
+      color: var(--ink);
+      background: var(--amber-soft);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+    .preview-qr {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      width: 154px;
+      height: 154px;
+      padding: 10px;
+      background: var(--cream);
+      border: 8px solid var(--cream);
+      border-radius: 8px;
+    }
+    .preview-qr span:nth-child(odd) { background: var(--ink); }
+    .preview-qr span:nth-child(3n) { background: var(--ink); }
+    .preview-role-icon { width: 64px; height: 64px; color: var(--accent, var(--amber)); }
+    .preview-muted { opacity: 0.65; }
+    @media (min-width: 700px) {
+      .preview-notice, .preview-nav { margin-right: 20px; margin-left: 20px; }
+    }
+  </style>
+</head>
+<body>
+  <h1 class="sr-only">Prévisualisation locale de Loup-Garou de Thiercelieux</h1>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-title">Loup-Garou</span>
+      <span class="brand-sub">Thiercelieux · preview</span>
+    </div>
+    <div class="topbar-meta">
+      <span class="chip chip-amber">Données fictives</span>
+      <span class="conn-dot idle">Hors ligne · démo</span>
+    </div>
+  </header>
+
+  <p class="preview-notice"><strong>Prévisualisation statique.</strong> Les profils, rôles et messages sont fictifs. Aucun serveur, compte Mistral ou action de jeu réel n’est utilisé.</p>
+  <nav class="preview-nav" role="tablist" aria-label="Écrans de démonstration">
+    <button id="tab-join" type="button" role="tab" aria-selected="true" aria-controls="panel-join" data-screen="join">Connexion</button>
+    <button id="tab-lobby" type="button" role="tab" aria-selected="false" aria-controls="panel-lobby" data-screen="lobby" tabindex="-1">Salon</button>
+    <button id="tab-night" type="button" role="tab" aria-selected="false" aria-controls="panel-night" data-screen="night" tabindex="-1">Nuit</button>
+    <button id="tab-vote" type="button" role="tab" aria-selected="false" aria-controls="panel-vote" data-screen="vote" tabindex="-1">Vote</button>
+    <button id="tab-host" type="button" role="tab" aria-selected="false" aria-controls="panel-host" data-screen="host" tabindex="-1">Console Mac</button>
+  </nav>
+
+  <main id="preview-main" class="main">
+    <section id="panel-join" class="preview-screen" role="tabpanel" aria-labelledby="tab-join" data-screen-panel="join">
+      <div class="card join-card">
+        <h2 class="join-title">Loup-Garou</h2>
+        <p class="join-sub">Le village de Thiercelieux vous attend.</p>
+        <form data-preview-form>
+          <label class="field"><span>Code du salon (sur la console Mac)</span><input class="input" value="7K2M" maxlength="4" autocomplete="off"></label>
+          <label class="field"><span>Nom de cet écran</span><input class="input" value="Téléphone de Camille" maxlength="24" autocomplete="off"></label>
+          <button class="btn btn-primary btn-big" type="submit">Rejoindre le salon</button>
+        </form>
+        <p class="note">Les champs sont modifiables pour examiner le rendu. Le bouton ne rejoint aucun salon.</p>
+      </div>
+    </section>
+
+    <section id="panel-lobby" class="preview-screen" role="tabpanel" aria-labelledby="tab-lobby" data-screen-panel="lobby" hidden>
+      <div class="layout">
+        <div class="col">
+          <section class="card">
+            <h2>Le village</h2>
+            <div class="stepper-row">
+              <span>Joueurs attendus</span>
+              <div class="stepper" data-stepper data-value="8" data-min="6" data-max="18" role="group" aria-label="Nombre de joueurs attendus">
+                <button class="btn btn-step" type="button" data-step="-1" aria-label="Diminuer">−</button>
+                <span class="stepper-value">8</span>
+                <button class="btn btn-step" type="button" data-step="1" aria-label="Augmenter">+</button>
+              </div>
+            </div>
+            <p class="note">6 profils créés · Paquet : 10 cartes · 2 cartes écartées</p>
+            <ul class="checklist">
+              <li class="check-ko">✗ 6/8 profils créés</li>
+              <li class="check-ok">✓ Au moins 6 joueurs</li>
+              <li class="check-ok">✓ Au moins un Loup-Garou dans le paquet</li>
+            </ul>
+          </section>
+
+          <section class="card">
+            <h2>Profils des joueurs (6/18)</h2>
+            <ul class="profile-list">
+              <li><div class="profile-main"><span class="player-avatar">C</span><div><div class="client-name">Camille</div><div class="note">C’est votre profil</div></div></div><span class="chip chip-amber">Associé</span></li>
+              <li><div class="profile-main"><span class="player-avatar">N</span><div><div class="client-name">Noah</div><div class="note">Associé à l’écran du salon</div></div></div><span class="chip">Associé</span></li>
+              <li><div class="profile-main"><span class="player-avatar">L</span><div><div class="client-name">Léa</div><div class="note">Libre — à revendiquer avec son code PIN</div></div></div><button class="btn btn-ghost" type="button" data-preview-action>Revendiquer</button></li>
+            </ul>
+            <div class="form-grid">
+              <label class="field"><span>Nom du joueur</span><input class="input" placeholder="Ex. Jules" maxlength="24"></label>
+              <label class="field"><span>Code PIN à 4 chiffres</span><input class="input" placeholder="Ex. 4821" inputmode="numeric" maxlength="4"></label>
+              <button class="btn btn-primary" type="button" data-preview-action>Ajouter ce profil</button>
+            </div>
+          </section>
+
+          <section class="card">
+            <h2>Paquet de cartes (10 cartes, 2 écartées)</h2>
+            <div class="roles-grid">
+              <article class="role-card" style="--accent: #b04343"><h3>Simple Loup-Garou</h3><span class="chip chip-wolf">Clan des loups</span><p class="role-desc">Sous la lune, la meute ne fait qu’une.</p><div class="stepper" data-stepper data-value="2" data-min="0" data-max="18" role="group" aria-label="Nombre de Loups-Garous"><button class="btn btn-step" type="button" data-step="-1" aria-label="Diminuer">−</button><span class="stepper-value">2</span><button class="btn btn-step" type="button" data-step="1" aria-label="Augmenter">+</button></div></article>
+              <article class="role-card" style="--accent: #8b9a72"><h3>Simple Villageois</h3><span class="chip">Village</span><p class="role-desc">Le courage ordinaire des gens du village.</p><div class="stepper" data-stepper data-value="5" data-min="0" data-max="18" role="group" aria-label="Nombre de Villageois"><button class="btn btn-step" type="button" data-step="-1" aria-label="Diminuer">−</button><span class="stepper-value">5</span><button class="btn btn-step" type="button" data-step="1" aria-label="Augmenter">+</button></div></article>
+              <article class="role-card" style="--accent: #5f8fb3"><h3>Voyante</h3><span class="chip">Village</span><p class="role-desc">La vérité se murmure à une seule personne.</p><span class="chip chip-amber">1 carte</span></article>
+              <article class="role-card" style="--accent: #8c72ad"><h3>Sorcière</h3><span class="chip">Village</span><p class="role-desc">Deux fioles, deux choix irréversibles.</p><span class="chip chip-amber">1 carte</span></article>
+            </div>
+          </section>
+        </div>
+
+        <div class="col">
+          <section class="card private-card"><h2>Votre rôle</h2><p class="empty">Les rôles seront distribués au lancement de la partie.</p></section>
+          <section class="card">
+            <h2>Écrans connectés</h2>
+            <ul class="client-list">
+              <li><span class="conn-dot online">En ligne</span><span class="client-name">Mac du salon</span><span class="chip chip-amber">Maître</span></li>
+              <li><span class="conn-dot online">En ligne</span><span class="client-name">Téléphone de Camille</span><span class="note">→ Camille</span></li>
+              <li><span class="conn-dot offline">Hors ligne</span><span class="client-name">Ancien téléphone</span><span class="note">sans profil</span></li>
+            </ul>
+          </section>
+          <section class="card">
+            <h2>Options de partie</h2>
+            <label class="checkbox-row"><input type="checkbox" checked><span><strong>Révéler le rôle à la mort</strong><br><span class="note">Le rôle des joueurs éliminés est affiché à tous.</span></span></label>
+            <label class="checkbox-row"><input type="checkbox" checked><span><strong>Mode passe-téléphone</strong><br><span class="note">Un seul écran fait circuler les rôles.</span></span></label>
+          </section>
+          <section class="card master-card"><h2>Console du maître</h2><p class="note">La partie attend deux profils supplémentaires.</p><button class="btn btn-primary btn-big" type="button" data-preview-action>Distribuer les rôles et élire le maire</button></section>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-night" class="preview-screen" role="tabpanel" aria-labelledby="tab-night" data-screen-panel="night" hidden>
+      <div class="layout">
+        <div class="col">
+          <section class="card banner"><h2>Nuit · Jour 1</h2><p class="note">Nuit 1 — La Voyante</p></section>
+          <section class="card private-card">
+            <h2>Votre rôle</h2>
+            <article class="role-card role-card-lg" style="--accent: #5f8fb3">
+              <svg class="preview-role-icon" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M4 32s10-17 28-17 28 17 28 17-10 17-28 17S4 32 4 32Z"/><circle cx="32" cy="32" r="9"/><circle cx="32" cy="32" r="3" fill="currentColor" stroke="none"/></svg>
+              <h3>Voyante</h3><span class="chip chip-amber">Village</span><p class="role-desc">La vérité se murmure à une seule personne.</p><p class="role-rule">Chaque nuit, découvre secrètement le rôle exact d’un autre joueur.</p>
+            </article>
+            <div class="notes"><h3>Notes privées</h3><ul><li><span class="chip">J1</span> Noah est Simple Loup-Garou.</li></ul></div>
+          </section>
+          <section class="card">
+            <h2>Action de la Voyante</h2>
+            <p>Choisissez un joueur dont vous découvrirez secrètement le rôle.</p>
+            <div class="pick-grid" data-pick-group>
+              <button class="pick" type="button" data-pick aria-pressed="false"><span class="pick-avatar">C</span><span class="pick-name">Camille</span></button>
+              <button class="pick pick-selected" type="button" data-pick aria-pressed="true"><span class="pick-avatar">N</span><span class="pick-name">Noah</span></button>
+              <button class="pick" type="button" data-pick aria-pressed="false"><span class="pick-avatar">L</span><span class="pick-name">Léa</span></button>
+              <button class="pick" type="button" data-pick aria-pressed="false"><span class="pick-avatar">J</span><span class="pick-name">Jules</span></button>
+            </div>
+            <div class="btn-row"><button class="btn btn-primary" type="button" data-preview-action>Découvrir ce rôle</button></div>
+          </section>
+        </div>
+        <div class="col">
+          <section class="card"><h2>Joueurs</h2><div class="players-grid">
+            <article class="player-card player-you"><span class="player-avatar">C</span><span class="player-name">Camille</span><span class="chip">Voyante</span></article>
+            <article class="player-card"><span class="player-avatar">N</span><span class="player-name">Noah</span><span class="chip">En jeu</span></article>
+            <article class="player-card"><span class="player-avatar">L</span><span class="player-name">Léa</span><span class="chip">En jeu</span></article>
+            <article class="player-card player-dead"><span class="player-avatar">J</span><span class="player-name">Jules †</span><span class="chip">Éliminé</span></article>
+          </div></section>
+          <section class="card"><h2>Chronique</h2><ol class="narrative-list"><li class="narrative-item"><span class="narrative-meta">Nuit 1 · <span class="narrative-time">23:12</span></span><p>La Voyante lève le voile du destin…</p></li><li class="narrative-item"><span class="narrative-meta">Nuit 1 · <span class="narrative-time">23:10</span></span><p>La meute ouvre les yeux. Que les villageois gardent le silence.</p></li></ol></section>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-vote" class="preview-screen" role="tabpanel" aria-labelledby="tab-vote" data-screen-panel="vote" hidden>
+      <div class="layout">
+        <div class="col">
+          <section class="card banner"><h2>Vote · Jour 2</h2><p class="note note-wolf">Cette nuit : Jules a été découvert sans vie.</p></section>
+          <section class="card"><h2>Vote du village</h2><p>Votre vote : <strong>Léa</strong>. Vous pouvez le changer tant que le dépouillement n’a pas eu lieu.</p><div class="pick-grid" data-pick-group>
+            <button class="pick" type="button" data-pick aria-pressed="false"><span class="pick-avatar">C</span><span class="pick-name">Camille</span></button>
+            <button class="pick pick-selected" type="button" data-pick aria-pressed="true"><span class="pick-avatar">L</span><span class="pick-name">Léa</span><span class="chip chip-amber">a voté</span></button>
+            <button class="pick" type="button" data-pick aria-pressed="false"><span class="pick-avatar">N</span><span class="pick-name">Noah</span><span class="chip chip-amber">a voté</span></button>
+          </div></section>
+          <section class="card master-card"><h2>Vote global</h2><p class="note">Annoncez le résultat décidé autour de la table, sans bulletins individuels.</p><div class="btn-row"><button class="btn btn-danger" type="button" data-preview-action>Annoncer l’élimination de Léa</button><button class="btn btn-ghost" type="button" data-preview-action>Personne ne quitte le village</button></div></section>
+        </div>
+        <div class="col">
+          <section class="card private-card"><h2>Votre rôle</h2><article class="role-card"><h3>Simple Villageois</h3><span class="chip">Village</span><p class="role-desc">Le courage ordinaire des gens du village.</p><p class="role-rule">Ne possède aucun pouvoir nocturne. Sa voix et son vote sont ses seules armes.</p></article></section>
+          <section class="card"><h2>Chronique</h2><ol class="narrative-list"><li class="narrative-item"><span class="narrative-meta">Jour 2 · <span class="narrative-time">08:04</span></span><p>Le village délibère. Observez, écoutez, accusez…</p></li><li class="narrative-item"><span class="narrative-meta">Nuit 1 · <span class="narrative-time">23:18</span></span><p>Jules a été découvert sans vie. Son rôle est révélé : Simple Villageois.</p></li></ol></section>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-host" class="preview-screen" role="tabpanel" aria-labelledby="tab-host" data-screen-panel="host" hidden>
+      <div class="host-grid">
+        <section class="card"><h2>Rejoindre la partie</h2><div class="host-join"><div class="preview-qr" aria-label="QR code fictif" role="img"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div><div><p class="host-room">Salon <strong>7K2M</strong></p><p class="host-url">Adresse locale fictive · port 3000</p><div class="btn-row"><button class="btn" type="button" data-preview-action>Copier le lien</button><button class="btn btn-ghost" type="button" data-preview-action>Ouvrir dans un onglet</button></div><p class="note">Le QR code est un dessin de démonstration, pas un lien utilisable.</p></div></div></section>
+        <section class="card"><h2>Écrans connectés</h2><ul class="host-clients"><li><span class="conn-dot online">En ligne</span><span class="client-name">Mac du salon</span><span class="chip chip-amber">Maître</span></li><li><span class="conn-dot online">En ligne</span><span class="client-name">Téléphone de Camille</span><button class="btn btn-ghost" type="button" data-preview-action>Définir maître</button></li></ul></section>
+        <section class="card"><h2>Narration vocale</h2><p class="note">Aucune clé API configurée dans cette démonstration.</p><form class="form-grid" data-preview-form><label>Clé API<input class="input" type="password" placeholder="Jamais réaffichée" autocomplete="new-password"></label><label>Modèle LLM<input class="input" value="mistral-small-latest"></label><label>Modèle TTS<input class="input" value="voxtral-mini-tts-3-0"></label><button class="btn btn-primary" type="submit">Enregistrer les paramètres</button></form></section>
+        <section class="card"><h2>Zone sensible</h2><p class="note">La réinitialisation est simulée et ne modifie aucune partie.</p><button class="btn btn-danger" type="button" data-preview-action>Réinitialiser la partie</button></section>
+      </div>
+    </section>
+  </main>
+
+  <div id="preview-action-note" class="preview-action-note" role="status" aria-live="polite" hidden></div>
+  <script src="preview.js" defer></script>
+</body>
+</html>
