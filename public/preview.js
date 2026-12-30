@@ -6,7 +6,7 @@
   const panels = /** @type {HTMLElement[]} */ ([...document.querySelectorAll('[data-screen-panel]')]);
   const note = /** @type {HTMLElement} */ (document.getElementById('preview-action-note'));
   const notify = () => {
-    note.textContent = 'Démonstration statique : aucune action n’a été envoyée.';
+    note.textContent = 'Démo locale · aucune action envoyée';
     note.hidden = false;
   };
   const activate = (name, moveFocus = false) => {

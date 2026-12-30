@@ -14,11 +14,49 @@ test('la preview locale expose cinq écrans sans dépendance réseau', () => {
   assert.deepEqual(panels, tabs);
   assert.match(html, /<link rel="stylesheet" href="styles\.css">/);
   assert.match(html, /<link rel="stylesheet" href="preview\.css">/);
-  assert.match(html, /class="scene"/);
+  assert.match(html, /class="icon-sprite"/);
   assert.match(html, /village-circle/);
   assert.match(html, /<script src="preview\.js" defer><\/script>/);
   assert.equal((html.match(/<script/g) || []).length, 1);
   assert.match(html, /id="preview-action-note"[^>]*role="status"/);
   assert.doesNotMatch(`${html}\n${script}\n${styles}`, /\bfetch\s*\(|XMLHttpRequest|https?:\/\//);
   assert.doesNotThrow(() => new Function(script));
+});
+
+test('la direction Unslop exclut les anciens effets et glyphes décoratifs', () => {
+  for (const pattern of [
+    /linear-gradient\(/,
+    /radial-gradient\(/,
+    /drop-shadow\(/,
+    /text-shadow:/,
+    /backdrop-filter:\s*blur/,
+    /animation\s*:/,
+    /@keyframes/,
+    /text-transform:\s*uppercase/,
+    /font-style:\s*italic/,
+  ]) assert.doesNotMatch(styles, pattern);
+  const tracking = [...styles.matchAll(/letter-spacing:\s*([^;]+)/g)].map((match) => match[1]?.trim() ?? '');
+  assert.ok(tracking.every((value) => value === 'normal' || value === '0.08em'));
+  assert.doesNotMatch(html, /[☾☀✓✗→†…]/);
+  assert.doesNotMatch(html, /class="scene"/);
+  assert.doesNotMatch(html, / style="/);
+  assert.ok((html.match(/class="room-plaque/g) || []).length >= 4);
+  assert.match(html, /10 cartes · 2 écartées/);
+  assert.match(html, /4 \/ 8 profils créés/);
+  assert.match(html, /quatre profils supplémentaires/);
+  assert.match(html, /data-value="6"/);
+  const votePanel = html.split('id="panel-vote"')[1] ?? '';
+  const voteContent = votePanel.split('id="panel-host"')[0] ?? '';
+  assert.notEqual(voteContent, '');
+  assert.match(voteContent, /<h3>Voyante<\/h3>/);
+  assert.doesNotMatch(voteContent, /<h3>Simple Villageois<\/h3>/);
+});
+
+test('chaque icône de la preview appartient au sprite local', () => {
+  const symbols = new Set([...html.matchAll(/<symbol id="([^"]+)"/g)].map((match) => match[1]));
+  const uses = [...html.matchAll(/<use href="#([^"]+)"/g)].map((match) => match[1]);
+  assert.ok(symbols.size >= 10);
+  assert.ok(uses.length >= 10);
+  for (const id of symbols) assert.ok(uses.includes(id), `Symbole inutilisé : ${id}`);
+  for (const id of uses) assert.ok(symbols.has(id), `Symbole manquant : ${id}`);
 });
