@@ -223,7 +223,7 @@ test('une nuit simple résout les loups, la Voyante et la Sorcière automatiquem
   const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 3, sorciere: 1, voleur: 0, voyante: 1 });
   startGameAndElectMayor(state, engine);
   assert.equal(state.phase, 'night');
-  assert.equal(state.night?.step, 'loups');
+  assert.equal(state.night?.step, 'voyante');
 
   const wolf = playerByRole(state, 'loup');
   const seer = playerByRole(state, 'voyante');
@@ -231,11 +231,11 @@ test('une nuit simple résout les loups, la Voyante et la Sorcière automatiquem
   const victim = state.players.find((player) => player.roleId === 'villageois');
   assert.ok(victim);
 
-  engine.submitNightAction(wolf.id, { type: 'wolf', targetId: victim.id });
-  assert.equal(state.night?.step, 'voyante');
   engine.submitNightAction(seer.id, { type: 'seer', targetId: wolf.id });
-  assert.equal(state.night?.step, 'sorciere');
+  assert.equal(state.night?.step, 'loups');
   assert.match(seer.privateNotes.at(-1)?.text ?? '', /Loup-Garou/);
+  engine.submitNightAction(wolf.id, { type: 'wolf', targetId: victim.id });
+  assert.equal(state.night?.step, 'sorciere');
   engine.submitNightAction(witch.id, { type: 'witch', healTargetId: null, poisonTargetId: null });
 
   assert.equal(state.phase, 'day');
@@ -740,43 +740,63 @@ test('le Salvateur protège sa cible et ne peut pas la choisir deux nuits de sui
   assert.equal(state.players.find((player) => player.id === other.id)?.alive, true);
 });
 
-test('le Salvateur bloque le poison et la chaîne d’amoureux, mais pas le vote du jour', async () => {
+test('le Salvateur bloque la morsure et le poison, mais pas le vote du jour', async () => {
   const { state, engine } = await setup({
-    chasseur: 0, cupidon: 1, loup: 1, petite_fille: 0, villageois: 2,
+    chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 3,
     sorciere: 1, voleur: 0, voyante: 0, salvateur: 1,
+  });
+  startGameAndElectMayor(state, engine);
+  const salvateur = playerByRole(state, 'salvateur');
+  const wolf = playerByRole(state, 'loup');
+  const witch = playerByRole(state, 'sorciere');
+  const victim = state.players.find((player) => player.roleId === 'villageois');
+  assert.ok(victim);
+
+  engine.submitNightAction(salvateur.id, { type: 'salvateur', targetId: victim.id });
+  engine.submitNightAction(wolf.id, { type: 'wolf', targetId: victim.id });
+  assert.equal(state.night?.step, 'sorciere');
+  engine.submitNightAction(witch.id, { type: 'witch', healTargetId: null, poisonTargetId: victim.id });
+
+  assert.equal(state.phase, 'day');
+  assert.equal(victim.alive, true);
+  assert.deepEqual(state.lastNightDeadIds, []);
+  assert.equal(witch.potions.poison, false);
+  assert.match(witch.privateNotes.at(-1)?.text ?? '', /versé le poison sur/);
+  assert.match(state.narrative.at(-1)?.text ?? '', /personne n’est mort cette nuit/);
+
+  engine.masterAdvance();
+  for (const voter of state.players.filter((player) => player.alive)) {
+    engine.submitVote(voter.id, voter.id === victim.id ? wolf.id : victim.id);
+  }
+  assert.equal(victim.alive, false);
+});
+
+test('le chagrin des amoureux n’est pas bloqué par le Salvateur', async () => {
+  const { state, engine } = await setup({
+    chasseur: 0, cupidon: 1, loup: 1, petite_fille: 0, villageois: 3,
+    sorciere: 0, voleur: 0, voyante: 0, salvateur: 1,
   });
   startGameAndElectMayor(state, engine);
   const cupid = playerByRole(state, 'cupidon');
   const salvateur = playerByRole(state, 'salvateur');
   const wolf = playerByRole(state, 'loup');
-  const witch = playerByRole(state, 'sorciere');
   const lovers = state.players.filter((player) => player.roleId === 'villageois');
-  assert.equal(lovers.length, 2);
+  assert.ok(lovers.length >= 2);
   const first = lovers[0]!;
   const second = lovers[1]!;
 
   engine.submitNightAction(cupid.id, { type: 'cupid', loverIds: [first.id, second.id] });
   engine.submitNightAction(salvateur.id, { type: 'salvateur', targetId: second.id });
   engine.submitNightAction(wolf.id, { type: 'wolf', targetId: first.id });
-  assert.equal(state.night?.step, 'sorciere');
-  engine.submitNightAction(witch.id, { type: 'witch', healTargetId: null, poisonTargetId: second.id });
 
-  assert.equal(state.phase, 'day');
   assert.equal(first.alive, false);
-  assert.equal(second.alive, true);
-  assert.equal(witch.potions.poison, false);
-  assert.deepEqual(state.lastNightDeadIds, [first.id]);
-  assert.match(witch.privateNotes.at(-1)?.text ?? '', /versé le poison sur/);
-  assert.doesNotMatch(witch.privateNotes.at(-1)?.text ?? '', /ne se réveillera pas/);
-
-  engine.masterAdvance();
-  for (const voter of state.players.filter((player) => player.alive)) {
-    engine.submitVote(voter.id, voter.id === second.id ? wolf.id : second.id);
-  }
   assert.equal(second.alive, false);
+  assert.deepEqual(new Set(state.lastNightDeadIds), new Set([first.id, second.id]));
+  assert.equal(state.settings.revealRoleOnDeath, true);
+  assert.match(state.narrative.at(-1)?.text ?? '', /découverts sans vie/);
 });
 
-test('une vengeance nocturne ne tue pas le Salvateur qui s’est protégé et ne l’annonce pas', async () => {
+test('le Chasseur tire à l’aube, après la révélation, et sa balle ignore la protection', async () => {
   const { state, engine } = await setup({
     chasseur: 1, cupidon: 0, loup: 1, petite_fille: 0, villageois: 3,
     sorciere: 0, voleur: 0, voyante: 0, salvateur: 1,
@@ -785,17 +805,24 @@ test('une vengeance nocturne ne tue pas le Salvateur qui s’est protégé et ne
   const hunter = playerByRole(state, 'chasseur');
   const salvateur = playerByRole(state, 'salvateur');
   const wolf = playerByRole(state, 'loup');
-  const protectedTarget = salvateur;
+  const protectedTarget = state.players.find((player) => player.roleId === 'villageois');
+  assert.ok(protectedTarget);
 
   engine.submitNightAction(salvateur.id, { type: 'salvateur', targetId: protectedTarget.id });
   engine.submitNightAction(wolf.id, { type: 'wolf', targetId: hunter.id });
-  assert.equal(state.phase, 'hunter');
+
   assert.equal(hunter.alive, false);
+  assert.equal(state.phase, 'hunter');
+  assert.equal(state.night, null);
+  assert.deepEqual(state.lastNightDeadIds, [hunter.id]);
+  assert.equal(state.narrative.some((item) => /Le soleil se lève/.test(item.text)), true);
+  assert.equal(state.narrative.some((item) => /Le Chasseur doit répliquer/.test(item.text)), true);
+
   engine.submitHunterTarget(hunter.id, protectedTarget.id);
 
-  assert.equal(state.phase, 'day');
-  assert.equal(protectedTarget.alive, true);
-  assert.deepEqual(state.lastNightDeadIds, [hunter.id]);
-  assert.equal(state.narrative.some((item) => item.text === `Un coup de feu déchire le silence. ${protectedTarget.name} est éliminé.`), false);
-  assert.equal(state.narrative.some((item) => item.text === `${protectedTarget.name} est éliminé.`), false);
+  assert.equal(protectedTarget.alive, false);
+  assert.equal(state.lastNightDeadIds.includes(protectedTarget.id), true);
+  assert.equal(state.narrative.some((item) => item.text === `Un coup de feu déchire le silence. ${protectedTarget.name} est éliminé.`), true);
+  const phaseAfterShot: string = state.phase;
+  assert.ok(phaseAfterShot === 'day' || phaseAfterShot === 'game_over');
 });

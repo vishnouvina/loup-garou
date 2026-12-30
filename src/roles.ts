@@ -71,7 +71,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     name: 'Salvateur',
     team: 'village',
     description: 'Une main protectrice veille sur le village pendant son sommeil.',
-    rule: 'Chaque nuit, protège un joueur vivant, y compris vous-même. Cette personne ne peut pas mourir durant la nuit. Impossible de protéger la même personne deux nuits de suite.',
+    rule: 'Chaque nuit, protège un joueur vivant, y compris vous-même : il résiste à la morsure des loups et au poison. Le chagrin des amoureux et la balle du Chasseur ne sont pas couverts. Impossible de protéger la même personne deux nuits de suite.',
     accent: '#c9a75d',
   },
 };

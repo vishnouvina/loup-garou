@@ -32,7 +32,7 @@ interface PendingNarrative {
   context: NarratorContext;
 }
 
-const NIGHT_STEPS: NightStep[] = ['thief', 'cupid', 'salvateur', 'loups', 'voyante', 'sorciere'];
+const NIGHT_STEPS: NightStep[] = ['thief', 'cupid', 'salvateur', 'voyante', 'loups', 'sorciere'];
 const NIGHT_ACTION_TYPES: NightAction['type'][] = ['thief', 'cupid', 'salvateur', 'wolf', 'spy', 'seer', 'witch'];
 const PIN_FAILURE_DECAY_MS = 30_000;
 const PIN_LOCK_MAX_MS = 60_000;
@@ -530,8 +530,10 @@ export class GameEngine {
     hunter.hasShot = true;
     this.state.pendingHunters = this.state.pendingHunters.filter((id) => id !== playerId);
     if (target) {
-      const killed = this.resolveDeaths([target.id], this.state.hunterReturn === 'night' && Boolean(this.state.night));
-      this.recordNightDeaths(killed);
+      const killed = this.resolveDeaths([target.id]);
+      if (this.state.hunterReturn === 'night') {
+        this.state.lastNightDeadIds.push(...killed.filter((id) => !this.state.lastNightDeadIds.includes(id)));
+      }
       if (this.state.hunterReturn === 'vote' && this.state.lastVoteResult) {
         this.state.lastVoteResult.deadIds.push(...killed.filter((id) => !this.state.lastVoteResult?.deadIds.includes(id)));
       }
@@ -1097,17 +1099,6 @@ export class GameEngine {
     if (night.wolfTargetId && !night.healed) deaths.add(night.wolfTargetId);
     const killed = this.resolveDeaths([...deaths].filter((id) => this.requirePlayer(id).alive), true);
     this.recordNightDeaths(killed);
-    if (this.state.pendingHunters.length > 0) {
-      this.state.phase = 'hunter';
-      this.state.hunterReturn = 'night';
-      this.queueNarrative(this.state.settings.revealRoleOnDeath
-        ? 'Dans la nuit, une dernière vengeance attend son heure.'
-        : 'Une action doit encore être résolue avant que le village ne continue.', {
-        kind: 'night',
-        facts: { night: night.number },
-      });
-      return;
-    }
     this.concludeNight();
   }
 
@@ -1119,9 +1110,8 @@ export class GameEngine {
     const deadLabels = deadPlayers.map((player) => this.state.settings.revealRoleOnDeath
       ? `${player.name} (${ROLES[player.roleId ?? 'villageois'].name})`
       : player.name);
-    const winner = this.determineWinner();
     this.state.night = null;
-    if (!winner) this.state.phase = 'day';
+    this.state.phase = 'day';
     const text = deadNames.length > 0
       ? `Le soleil se lève sur Thiercelieux. Cette nuit, ${this.formatNames(deadLabels)} ${deadNames.length > 1 ? 'ont été découverts sans vie' : 'a été découvert sans vie'}.`
       : 'Le soleil se lève sur Thiercelieux. Étrangement, personne n’est mort cette nuit.';
@@ -1136,32 +1126,48 @@ export class GameEngine {
         night: night.number,
       },
     });
-    if (winner) this.applyWinnerIfAny();
+    if (this.state.pendingHunters.length === 0) {
+      this.applyWinnerIfAny();
+      return;
+    }
+    this.commit();
+    this.state.phase = 'hunter';
+    this.state.hunterReturn = 'night';
+    this.queueNarrative(this.state.settings.revealRoleOnDeath
+      ? 'Le Chasseur doit répliquer avant de rendre l’âme.'
+      : 'Une action doit encore être résolue avant que le village ne continue.', {
+      kind: 'dawn',
+      facts: { day: this.state.day, night: night.number },
+    });
   }
 
   private continueAfterHunters(): void {
     if (this.state.pendingHunters.length > 0) return;
-    if (this.state.hunterReturn === 'night' && this.state.night) this.concludeNight();
-    else if (this.state.hunterReturn === 'vote') this.concludeVote();
+    if (this.state.hunterReturn === 'night') {
+      if (!this.applyWinnerIfAny()) this.state.phase = 'day';
+    } else if (this.state.hunterReturn === 'vote') {
+      this.concludeVote();
+    }
   }
 
   private resolveDeaths(initialIds: string[], nightProtection = false): string[] {
-    const queue = [...initialIds];
+    const queue = initialIds.map((id) => ({ id, grief: false }));
     const killed: string[] = [];
     const protectedIds = nightProtection ? this.nightProtectionTargetIds() : new Set<string>();
     while (queue.length > 0) {
-      const id = queue.shift();
-      if (!id) continue;
-      const player = this.state.players.find((candidate) => candidate.id === id);
-      if (!player || !player.alive || protectedIds.has(id)) continue;
+      const entry = queue.shift();
+      if (!entry) continue;
+      const player = this.state.players.find((candidate) => candidate.id === entry.id);
+      if (!player || !player.alive) continue;
+      if (!entry.grief && protectedIds.has(entry.id)) continue;
       player.alive = false;
-      killed.push(id);
+      killed.push(entry.id);
       for (const loverId of player.lovers) {
         const lover = this.state.players.find((candidate) => candidate.id === loverId);
-        if (lover?.alive) queue.push(loverId);
+        if (lover?.alive) queue.push({ id: loverId, grief: true });
       }
-      if (player.roleId === 'chasseur' && !player.hasShot && !this.state.pendingHunters.includes(id)) {
-        this.state.pendingHunters.push(id);
+      if (player.roleId === 'chasseur' && !player.hasShot && !this.state.pendingHunters.includes(entry.id)) {
+        this.state.pendingHunters.push(entry.id);
       }
     }
     return killed;
