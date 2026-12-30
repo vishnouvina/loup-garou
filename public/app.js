@@ -110,7 +110,7 @@ function showPinModal(pin, name) {
   confirm.focus();
 }
 
-const ROLE_IDS = ['chasseur', 'cupidon', 'loup', 'petite_fille', 'villageois', 'sorciere', 'voleur', 'voyante'];
+const ROLE_IDS = ['chasseur', 'cupidon', 'loup', 'petite_fille', 'villageois', 'sorciere', 'salvateur', 'voleur', 'voyante'];
 
 const ROLE_META = {
   chasseur: { id: 'chasseur', name: 'Chasseur', team: 'village', description: 'Une dernière balle pour venger sa mort.', rule: 'Lorsqu’il meurt, il choisit un autre joueur et l’élimine aussitôt.', accent: '#c98b4b' },
@@ -119,6 +119,7 @@ const ROLE_META = {
   petite_fille: { id: 'petite_fille', name: 'Petite Fille', team: 'village', description: 'Un regard derrière les arbres.', rule: 'Pendant le vote des loups, peut ouvrir les yeux à tout moment pour découvrir leur cible. Aucun suspect ni mort liée à l’espionnage.', accent: '#7ca6a0' },
   villageois: { id: 'villageois', name: 'Simple Villageois', team: 'village', description: 'Le courage ordinaire des gens du village.', rule: 'Ne possède aucun pouvoir nocturne. Sa voix et son vote sont ses seules armes.', accent: '#8b9a72' },
   sorciere: { id: 'sorciere', name: 'Sorcière', team: 'village', description: 'Deux fioles, deux choix irréversibles.', rule: 'Possède une potion de guérison et une potion de poison, utilisables une seule fois chacune dans toute la partie.', accent: '#8c72ad' },
+  salvateur: { id: 'salvateur', name: 'Salvateur', team: 'village', description: 'Une main protectrice veille sur le village pendant son sommeil.', rule: 'Chaque nuit, protège un joueur vivant, y compris vous-même. Cette personne ne peut pas mourir durant la nuit. Impossible de protéger la même personne deux nuits de suite.', accent: '#c9a75d' },
   voleur: { id: 'voleur', name: 'Voleur', team: 'village', description: 'Le destin aime les cartes cachées.', rule: 'Lors de la première nuit, peut échanger son rôle contre une carte écartée. Sans carte écartée, il conserve son rôle.', accent: '#b59a5b' },
   voyante: { id: 'voyante', name: 'Voyante', team: 'village', description: 'La vérité se murmure à une seule personne.', rule: 'Chaque nuit, découvre secrètement le rôle exact d’un autre joueur.', accent: '#5f8fb3' },
 };
@@ -129,6 +130,7 @@ const ROLE_SVG = {
   loup: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5l7 9M38 5l-7 9"/><path d="M12 15c-2 8 0 15 6 19 3 2 9 2 12 0 6-4 8-11 6-19-4-3-8-4-12-4s-8 1-12 4z"/><path d="M18 23h.01M30 23h.01"/><path d="M24 26v4l-3 2M24 30l3 2"/><path d="M20 36c2 1.5 6 1.5 8 0"/></svg>',
   voyante: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 3v5M8 8l4 4M40 8l-4 4"/><path d="M4 26s8-11 20-11 20 11 20 11-8 11-20 11S4 26 4 26z"/><circle cx="24" cy="26" r="6"/><circle cx="24" cy="26" r="1.6" fill="currentColor" stroke="none"/></svg>',
   sorciere: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 5h10M21 5v11L10 35c-1.5 3 0 7 4 7h20c4 0 5.5-4 4-7L27 16V5"/><path d="M14 30h20"/><circle cx="21" cy="36" r="1.6" fill="currentColor" stroke="none"/><circle cx="28" cy="38" r="1.6" fill="currentColor" stroke="none"/><path d="M24 34v.01"/></svg>',
+  salvateur: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 4l15 6v10c0 10-6 17-15 22C15 37 9 30 9 20V10l15-6z"/><path d="M24 13l3 6 6 3-6 3-3 6-3-6-6-3 6-3 3-6z"/></svg>',
   chasseur: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="24" cy="24" r="13"/><circle cx="24" cy="24" r="4"/><path d="M24 2v7M24 39v7M2 24h7M39 24h7"/></svg>',
   cupidon: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 39S7 30 7 19c0-6 4.5-10 9.5-10 3 0 5 1.8 5.5 3.5C22.5 10.8 24.5 9 27.5 9 32.5 9 37 13 37 19c0 11-15 20-15 20z"/><path d="M5 43L41 7M41 7h-9M41 7v9"/></svg>',
   petite_fille: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 4C14 4 8 12 8 22c0 12 8 22 16 22s16-10 16-22C40 12 34 4 24 4z"/><circle cx="24" cy="25" r="7"/><path d="M20.5 24h.01M27.5 24h.01"/><path d="M21 29c1.8 1.4 4.2 1.4 6 0"/><path d="M8 22c5 2 8 2 11 1M40 22c-5 2-8 2-11 1"/></svg>',
@@ -136,10 +138,11 @@ const ROLE_SVG = {
   voleur: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17c8-5 14-5 20 0 6-5 12-5 20 0l-3 13c-4 6-10 9-17 9s-13-3-17-9l-3-13z"/><circle cx="15" cy="24" r="3"/><circle cx="33" cy="24" r="3"/><path d="M20 33c2.5 1.5 5.5 1.5 8 0"/></svg>',
 };
 
-const STEP_LABEL = { thief: 'Le Voleur', cupid: 'Cupidon', loups: 'Les Loups-Garous', voyante: 'La Voyante', sorciere: 'La Sorcière' };
+const STEP_LABEL = { thief: 'Le Voleur', cupid: 'Cupidon', salvateur: 'Le Salvateur', loups: 'Les Loups-Garous', voyante: 'La Voyante', sorciere: 'La Sorcière' };
 const STEP_WAIT = {
   thief: 'Le Voleur examine les cartes écartées…',
   cupid: 'Cupidon ajuste son arc dans le silence…',
+  salvateur: 'Le Salvateur veille discrètement sur le village…',
   loups: 'La meute chasse dans la forêt. Que le village garde le silence…',
   voyante: 'La Voyante lève le voile du destin…',
   sorciere: 'La Sorcière prépare ses deux fioles…',
@@ -181,6 +184,7 @@ const ui = {
   cupidPick: [],
   wolfTarget: null,
   seerTarget: null,
+  salvateurTarget: null,
   thiefPick: null,
   witchHeal: null,
   witchPoison: null,
@@ -456,6 +460,7 @@ function resetUiSelections() {
   ui.cupidPick = [];
   ui.wolfTarget = null;
   ui.seerTarget = null;
+  ui.salvateurTarget = null;
   ui.thiefPick = null;
   ui.witchHeal = null;
   ui.witchPoison = null;
@@ -1402,6 +1407,26 @@ function renderNightPanel() {
     return card;
   }
 
+  if (step === 'salvateur') {
+    if (roleId === 'salvateur') {
+      const previousTargetId = view.salvateurPreviousTargetId || null;
+      const targets = pub.players.filter((player) => player.alive && player.id !== previousTargetId);
+      card.append(h('p', {}, 'Choisissez un joueur vivant à protéger cette nuit, y compris vous-même.'));
+      if (previousTargetId) {
+        card.append(h('p', { class: 'note' }, `${playerName(previousTargetId)} était votre cible la nuit précédente : ce joueur est exclu ce soir.`));
+      }
+      card.append(pickGrid(targets, ui.salvateurTarget, (id) => { ui.salvateurTarget = id; render(); }));
+      card.append(h('div', { class: 'btn-row' },
+        h('button', {
+          class: 'btn btn-primary', type: 'button', disabled: !ui.salvateurTarget,
+          onclick: () => sendNightAction({ type: 'salvateur', targetId: ui.salvateurTarget }),
+        }, 'Protéger cette personne')));
+    } else {
+      card.append(emptyState(STEP_WAIT.salvateur));
+    }
+    return card;
+  }
+
   if (step === 'loups') {
     if (roleId === 'loup') {
       const allies = view.wolfAllyIds || [];
@@ -1696,7 +1721,7 @@ function advanceLabel(pub) {
   switch (pub.phase) {
     case 'mayor': return 'Forcer l’élection du maire';
     case 'night': {
-      const labels = { thief: 'Voleur : passer les actions manquantes', cupid: 'Cupidon : passer les actions manquantes', loups: 'Loups : passer les actions manquantes', voyante: 'Voyante : passer les actions manquantes', sorciere: 'Sorcière : clore les actions manquantes' };
+      const labels = { thief: 'Voleur : passer les actions manquantes', cupid: 'Cupidon : passer les actions manquantes', salvateur: 'Salvateur : passer les actions manquantes', loups: 'Loups : passer les actions manquantes', voyante: 'Voyante : passer les actions manquantes', sorciere: 'Sorcière : clore les actions manquantes' };
       return labels[pub.night ? pub.night.step : ''] || 'Avancer';
     }
     case 'day': return 'Ouvrir le vote';

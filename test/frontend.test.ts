@@ -35,6 +35,8 @@ interface FrontendHarness {
   setFormValue(key: string, value: string): void;
   formValue(key: string): unknown;
   twoStepButton(label: string, onConfirm: () => unknown, opts?: { key?: string }): FakeElement;
+  renderNightPanel(): FakeElement;
+  salvateurTarget(): string | null;
   setStorage(key: string, value: string): void;
   storageKeys(): string[];
   resetSession(): void;
@@ -128,6 +130,8 @@ globalThis.__frontend = {
   setFormValue(key, value) { ui.form[key] = value; },
   formValue(key) { return ui.form[key]; },
   twoStepButton: (label, onConfirm, opts) => twoStepButton(label, onConfirm, opts),
+  renderNightPanel: () => renderNightPanel(),
+  salvateurTarget() { return ui.salvateurTarget; },
   setStorage(key, value) { localStorage.setItem(key, value); },
   storageKeys() {
     const keys = [];
@@ -197,7 +201,7 @@ globalThis.__frontend = {
         return this.attributes[name] ?? null;
       },
       querySelectorAll(selector) {
-        const all = (node: FakeElement): FakeElement[] => [node, ...node.children.flatMap(all)];
+        const all = (node: FakeElement): FakeElement[] => [node, ...(node.children ?? []).flatMap(all)];
         const candidates = this.children.flatMap(all);
         if (selector === 'button') return candidates.filter((candidate) => candidate.tagName === 'BUTTON');
         if (selector === '[data-focus-key]') return candidates.filter((candidate) => candidate.dataset.focusKey);
@@ -533,4 +537,34 @@ test('le bouton de confirmation ne porte pas de région live interactive', () =>
   const harness = createHarness(false);
   const button = harness.twoStepButton('Supprimer', () => null, { key: 'delete-profile' });
   assert.equal(button.getAttribute('aria-live'), null);
+});
+
+test('le Salvateur exclut la cible précédente et peut se protéger dans l’interface', async () => {
+  const harness = createHarness(false);
+  const players = [
+    { id: 'alice', name: 'Alice', alive: true, photo: null },
+    { id: 'bob', name: 'Bob', alive: true, photo: null },
+    { id: 'chino', name: 'Chino', alive: true, photo: null },
+    { id: 'salvateur', name: 'Sauveur', alive: true, photo: null },
+  ];
+  harness.applyState({
+    public: {
+      phase: 'night', day: 2, night: { number: 2, step: 'salvateur' }, revision: 2,
+      players, clients: [], settings: { sharedScreenMode: false },
+    },
+    you: {
+      playerId: 'salvateur', isMaster: false, role: { id: 'salvateur' },
+      actionSubmitted: false, actionSkipped: false, salvateurPreviousTargetId: 'alice',
+    },
+  });
+  const panel = harness.renderNightPanel();
+  const buttons = panel.querySelectorAll('button');
+  assert.equal(buttons.length, 4);
+  assert.equal(buttons.at(-1)?.getAttribute('disabled'), '');
+  await harness.click(buttons[0]!);
+  assert.equal(harness.salvateurTarget(), 'bob');
+  await harness.click(buttons[2]!);
+  assert.equal(harness.salvateurTarget(), 'salvateur');
+  const updated = harness.renderNightPanel().querySelectorAll('button');
+  assert.equal(updated.at(-1)?.getAttribute('disabled'), null);
 });

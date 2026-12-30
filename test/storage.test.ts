@@ -23,6 +23,7 @@ test('la migration convertit les anciens doublons en Villageois et initialise le
   assert.equal(loaded.roleCounts.sorciere, 1);
   assert.equal(loaded.roleCounts.voleur, 1);
   assert.equal(loaded.roleCounts.voyante, 1);
+  assert.equal(loaded.roleCounts.salvateur, 0);
   assert.equal(loaded.roleCounts.villageois, 7);
   assert.equal(Object.values(loaded.roleCounts).reduce((sum, count) => sum + count, 0), 15);
   assert.equal(loaded.mayorId, null);
@@ -92,6 +93,8 @@ test('la migration rétablit tous les champs joueur manquants', (t) => {
   assert.equal(player.pinFailures, 0);
   assert.equal(player.pinLockedUntil, null);
   assert.equal(player.pinLastFailureAt, null);
+  assert.equal(player.salvateurLastTargetId, null);
+  assert.equal(player.salvateurLastNight, 0);
 });
 
 test('la migration horodate les anciens échecs PIN pour permettre leur décroissance', (t) => {

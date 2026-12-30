@@ -32,8 +32,8 @@ interface PendingNarrative {
   context: NarratorContext;
 }
 
-const NIGHT_STEPS: NightStep[] = ['thief', 'cupid', 'loups', 'voyante', 'sorciere'];
-const NIGHT_ACTION_TYPES: NightAction['type'][] = ['thief', 'cupid', 'wolf', 'spy', 'seer', 'witch'];
+const NIGHT_STEPS: NightStep[] = ['thief', 'cupid', 'salvateur', 'loups', 'voyante', 'sorciere'];
+const NIGHT_ACTION_TYPES: NightAction['type'][] = ['thief', 'cupid', 'salvateur', 'wolf', 'spy', 'seer', 'witch'];
 const PIN_FAILURE_DECAY_MS = 30_000;
 const PIN_LOCK_MAX_MS = 60_000;
 
@@ -65,6 +65,7 @@ function decayPinFailures(player: Player, now: number, expiredLock: number | nul
 const STEP_TEXT: Record<NightStep, string> = {
   thief: 'Le Voleur découvre les cartes laissées sur la table.',
   cupid: 'Cupidon ajuste son arc dans le silence.',
+  salvateur: 'Le Salvateur choisit discrètement une personne à protéger.',
   loups: 'La meute ouvre les yeux. Que les villageois gardent le silence.',
   voyante: 'La Voyante tend la main vers le voile du destin.',
   sorciere: 'La Sorcière sort ses deux fioles de son coffret.',
@@ -314,6 +315,8 @@ export class GameEngine {
       player.lovers = [];
       player.potions = { heal: true, poison: true };
       player.hasShot = false;
+      player.salvateurLastTargetId = null;
+      player.salvateurLastNight = 0;
       player.spyObservations = [];
       player.privateNotes = [];
     });
@@ -363,6 +366,8 @@ export class GameEngine {
       player.lovers = [];
       player.potions = { heal: true, poison: true };
       player.hasShot = false;
+      player.salvateurLastTargetId = null;
+      player.salvateurLastNight = 0;
       player.spyObservations = [];
       player.privateNotes = [];
     }
@@ -405,6 +410,18 @@ export class GameEngine {
           const first = this.requirePlayer(firstId);
           const second = this.requirePlayer(secondId);
           if (!first.alive || !second.alive) throw new GameError('Les amoureux doivent être vivants.');
+          break;
+        }
+        case 'salvateur': {
+          if (night.step !== 'salvateur' || player.roleId !== 'salvateur') {
+            throw new GameError('Le Salvateur ne peut pas agir maintenant.', 409);
+          }
+          if (typeof action.targetId !== 'string') throw new GameError('Cible de protection invalide.');
+          const target = this.requirePlayer(action.targetId);
+          if (!target.alive) throw new GameError('Choisissez un joueur vivant.');
+          if (player.salvateurLastNight === night.number - 1 && player.salvateurLastTargetId === target.id) {
+            throw new GameError('Le Salvateur ne peut pas protéger la même personne deux nuits de suite.', 409);
+          }
           break;
         }
         case 'wolf': {
@@ -466,6 +483,10 @@ export class GameEngine {
         } else {
           this.addPrivateNote(player, 'Vous avez gardé votre rôle de Voleur.');
         }
+      } else if (action.type === 'salvateur') {
+        player.salvateurLastTargetId = action.targetId;
+        player.salvateurLastNight = night.number;
+        this.addPrivateNote(player, `Vous protégez ${this.requirePlayer(action.targetId).name} cette nuit.`);
       } else if (action.type === 'seer') {
         const target = this.requirePlayer(action.targetId);
         this.addPrivateNote(player, `Votre vision : ${target.name} est ${ROLES[target.roleId ?? 'villageois'].name}.`);
@@ -509,17 +530,19 @@ export class GameEngine {
     hunter.hasShot = true;
     this.state.pendingHunters = this.state.pendingHunters.filter((id) => id !== playerId);
     if (target) {
-      const killed = this.resolveDeaths([target.id]);
+      const killed = this.resolveDeaths([target.id], this.state.hunterReturn === 'night' && Boolean(this.state.night));
       this.recordNightDeaths(killed);
       if (this.state.hunterReturn === 'vote' && this.state.lastVoteResult) {
         this.state.lastVoteResult.deadIds.push(...killed.filter((id) => !this.state.lastVoteResult?.deadIds.includes(id)));
       }
-      this.queueNarrative(this.state.settings.revealRoleOnDeath
-        ? `Un coup de feu déchire le silence. ${target.name} est éliminé.`
-        : `${target.name} est éliminé.`, {
-        kind: 'dawn',
-        facts: { eliminated: target.name, day: this.state.day },
-      });
+      if (killed.length > 0) {
+        this.queueNarrative(this.state.settings.revealRoleOnDeath
+          ? `Un coup de feu déchire le silence. ${target.name} est éliminé.`
+          : `${target.name} est éliminé.`, {
+          kind: 'dawn',
+          facts: { eliminated: target.name, day: this.state.day },
+        });
+      }
     }
     this.continueAfterHunters();
     this.commit();
@@ -870,6 +893,9 @@ export class GameEngine {
       case 'cupid':
         for (const player of this.livingByRole('cupidon')) skipMissing(player.id, 'cupid');
         break;
+      case 'salvateur':
+        for (const player of this.livingByRole('salvateur')) skipMissing(player.id, 'salvateur');
+        break;
       case 'loups':
         for (const player of this.livingByRole('loup')) skipMissing(player.id, 'wolf');
         break;
@@ -904,6 +930,12 @@ export class GameEngine {
             this.addPrivateNote(cupid, `Vous avez uni ${this.requirePlayer(firstId).name} et ${this.requirePlayer(secondId).name}.`);
           }
           this.moveToNextStep('cupid');
+          break;
+        }
+        case 'salvateur': {
+          const salvateurs = this.livingByRole('salvateur');
+          if (!salvateurs.every((player) => this.isDone(player.id, 'salvateur'))) return;
+          this.moveToNextStep('salvateur');
           break;
         }
         case 'loups': {
@@ -943,6 +975,8 @@ export class GameEngine {
         return Boolean(night.currentThiefId && !this.isDone(night.currentThiefId, 'thief'));
       case 'cupid':
         return this.livingByRole('cupidon').some((player) => !this.isDone(player.id, 'cupid'));
+      case 'salvateur':
+        return this.livingByRole('salvateur').some((player) => !this.isDone(player.id, 'salvateur'));
       case 'loups': {
         const wolves = this.livingByRole('loup');
         if (wolves.some((player) => !this.isDone(player.id, 'wolf'))) return true;
@@ -984,6 +1018,7 @@ export class GameEngine {
       if (step === 'cupid' && night.number !== 1) continue;
       const roleByStep: Partial<Record<NightStep, RoleId>> = {
         cupid: 'cupidon',
+        salvateur: 'salvateur',
         loups: 'loup',
         voyante: 'voyante',
         sorciere: 'sorciere',
@@ -1051,7 +1086,7 @@ export class GameEngine {
       if (action.poisonTargetId && witch.potions.poison) {
         witch.potions.poison = false;
         night.poisonedIds.push(action.poisonTargetId);
-        this.addPrivateNote(witch, `Vous avez versé le poison. ${this.requirePlayer(action.poisonTargetId).name} ne se réveillera pas.`);
+        this.addPrivateNote(witch, `Vous avez versé le poison sur ${this.requirePlayer(action.poisonTargetId).name}.`);
       }
     }
   }
@@ -1060,7 +1095,7 @@ export class GameEngine {
     const night = this.requireNight();
     const deaths = new Set<string>(night.poisonedIds);
     if (night.wolfTargetId && !night.healed) deaths.add(night.wolfTargetId);
-    const killed = this.resolveDeaths([...deaths].filter((id) => this.requirePlayer(id).alive));
+    const killed = this.resolveDeaths([...deaths].filter((id) => this.requirePlayer(id).alive), true);
     this.recordNightDeaths(killed);
     if (this.state.pendingHunters.length > 0) {
       this.state.phase = 'hunter';
@@ -1110,14 +1145,15 @@ export class GameEngine {
     else if (this.state.hunterReturn === 'vote') this.concludeVote();
   }
 
-  private resolveDeaths(initialIds: string[]): string[] {
+  private resolveDeaths(initialIds: string[], nightProtection = false): string[] {
     const queue = [...initialIds];
     const killed: string[] = [];
+    const protectedIds = nightProtection ? this.nightProtectionTargetIds() : new Set<string>();
     while (queue.length > 0) {
       const id = queue.shift();
       if (!id) continue;
       const player = this.state.players.find((candidate) => candidate.id === id);
-      if (!player || !player.alive) continue;
+      if (!player || !player.alive || protectedIds.has(id)) continue;
       player.alive = false;
       killed.push(id);
       for (const loverId of player.lovers) {
@@ -1129,6 +1165,18 @@ export class GameEngine {
       }
     }
     return killed;
+  }
+
+  private nightProtectionTargetIds(): Set<string> {
+    const targetIds = new Set<string>();
+    const night = this.state.night;
+    if (!night) return targetIds;
+    for (const player of this.state.players) {
+      if (player.roleId !== 'salvateur') continue;
+      const action = night.actions[player.id];
+      if (action?.type === 'salvateur') targetIds.add(action.targetId);
+    }
+    return targetIds;
   }
 
   private recordNightDeaths(killed: string[]): void {

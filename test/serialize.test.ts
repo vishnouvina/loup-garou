@@ -64,7 +64,7 @@ test('la nuit, la meute et les bulletins restent cachés pendant l’élection d
   const engine = new GameEngine(state);
   state.expectedPlayers = 6;
   state.settings.sharedScreenMode = true;
-  state.roleCounts = { chasseur: 0, cupidon: 0, loup: 2, petite_fille: 0, villageois: 4, sorciere: 0, voleur: 0, voyante: 0 };
+  state.roleCounts = { chasseur: 0, cupidon: 0, loup: 2, petite_fille: 0, villageois: 4, sorciere: 0, voleur: 0, voyante: 0, salvateur: 0 };
   for (let index = 0; index < 6; index += 1) await engine.addPlayer(`Joueur ${index}`, null, '1234');
   const client = engine.addClient('Écran loup');
   engine.startGame();

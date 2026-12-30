@@ -92,6 +92,7 @@ function emptyPrivateView(): PlayerPrivateView {
     spyEnabled: false,
     spyObservations: [],
     witchVictimIds: [],
+    salvateurPreviousTargetId: null,
     voteTargetId: null,
     hunterPending: false,
     actionSubmitted: false,
@@ -103,6 +104,7 @@ function expectedActionType(step: NightStep, player: Player): NightAction['type'
   switch (step) {
     case 'thief': return 'thief';
     case 'cupid': return 'cupid';
+    case 'salvateur': return 'salvateur';
     case 'loups':
       if (player.roleId === 'loup') return 'wolf';
       if (player.roleId === 'petite_fille') return 'spy';
@@ -134,6 +136,9 @@ function serializePlayerPrivate(state: GameState, player: Player | null, engine:
     spyEnabled: isSpying,
     spyObservations: player.spyObservations.map((observation) => ({ ...observation })),
     witchVictimIds: player.roleId === 'sorciere' && night?.step === 'sorciere' ? engine.getWitchVictimIds() : [],
+    salvateurPreviousTargetId: player.roleId === 'salvateur' && night && player.salvateurLastNight === night.number - 1
+      ? player.salvateurLastTargetId
+      : null,
     voteTargetId: state.votes[player.id] ?? null,
     hunterPending: state.pendingHunters.includes(player.id),
     actionSubmitted: Boolean(night && expectedActionType(night.step, player) && night.actions[player.id]?.type === expectedActionType(night.step, player)),

@@ -195,7 +195,7 @@ test('la création d’un profil avec photo reste atomique face au lancement de 
   const master = await join(base, server.state.roomCode, 'Maître');
   await api(base, '/api/master/claim', { method: 'POST', token: master.token });
   await api(base, '/api/lobby/expected-players', { method: 'PUT', token: master.token, body: { count: 6 } });
-  const counts: Record<RoleId, number> = { chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 };
+  const counts: Record<RoleId, number> = { chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0, salvateur: 0 };
   for (const [roleId, count] of Object.entries(counts)) {
     await api(base, `/api/lobby/roles/${roleId}`, { method: 'PUT', token: master.token, body: { count } });
   }
@@ -273,7 +273,7 @@ test('le mode passe-téléphone permet une partie sans profil réclamé sans dé
     assert.equal(result.status, 201);
   }
   await api(base, '/api/lobby/expected-players', { method: 'PUT', token: master.token, body: { count: 6 } });
-  const zeroCounts: Record<RoleId, number> = { chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 };
+  const zeroCounts: Record<RoleId, number> = { chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0, salvateur: 0 };
   for (const [roleId, count] of Object.entries(zeroCounts)) {
     await api(base, `/api/lobby/roles/${roleId}`, { method: 'PUT', token: master.token, body: { count } });
   }

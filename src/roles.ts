@@ -66,6 +66,14 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     rule: 'Chaque nuit, découvre secrètement le rôle exact d’un autre joueur.',
     accent: '#5f8fb3',
   },
+  salvateur: {
+    id: 'salvateur',
+    name: 'Salvateur',
+    team: 'village',
+    description: 'Une main protectrice veille sur le village pendant son sommeil.',
+    rule: 'Chaque nuit, protège un joueur vivant, y compris vous-même. Cette personne ne peut pas mourir durant la nuit. Impossible de protéger la même personne deux nuits de suite.',
+    accent: '#c9a75d',
+  },
 };
 
 export const DEFAULT_ROLE_COUNTS: Record<RoleId, number> = {
@@ -73,10 +81,11 @@ export const DEFAULT_ROLE_COUNTS: Record<RoleId, number> = {
   cupidon: 1,
   loup: 2,
   petite_fille: 1,
-  villageois: 7,
+  villageois: 6,
   sorciere: 1,
   voleur: 1,
   voyante: 1,
+  salvateur: 1,
 };
 
 export function maxCountForRole(roleId: RoleId): number {

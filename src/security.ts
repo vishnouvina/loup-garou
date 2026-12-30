@@ -58,6 +58,8 @@ export async function buildPlayer(name: string, photo: string | null, pin: strin
     lovers: [],
     potions: { heal: true, poison: true },
     hasShot: false,
+    salvateurLastTargetId: null,
+    salvateurLastNight: 0,
     spyObservations: [],
     privateNotes: [],
     createdAt: new Date().toISOString(),
