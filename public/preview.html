@@ -6,79 +6,31 @@
   <meta name="color-scheme" content="dark">
   <title>Preview locale · Loup-Garou Thiercelieux</title>
   <link rel="stylesheet" href="styles.css">
-  <style>
-    .preview-notice {
-      max-width: 1180px;
-      margin: 12px auto 0;
-      padding: 10px 14px;
-      color: var(--parchment);
-      background: rgba(201, 139, 75, 0.12);
-      border: 1px solid rgba(224, 179, 126, 0.35);
-      border-radius: var(--radius);
-      font-size: 0.9rem;
-    }
-    .preview-nav {
-      display: flex;
-      gap: 8px;
-      max-width: 1180px;
-      margin: 12px auto 0;
-      padding: 0 12px;
-      overflow-x: auto;
-    }
-    .preview-nav button {
-      flex: none;
-      padding: 9px 13px;
-      color: var(--parchment);
-      background: var(--ink-soft);
-      border: 1px solid var(--line-strong);
-      border-radius: 999px;
-      cursor: pointer;
-    }
-    .preview-nav button[aria-selected="true"] {
-      color: var(--ink);
-      background: var(--amber-soft);
-      border-color: var(--amber-soft);
-    }
-    .preview-screen[hidden] { display: none; }
-    .preview-action-note {
-      position: fixed;
-      z-index: 60;
-      right: 16px;
-      bottom: 16px;
-      left: 16px;
-      max-width: 560px;
-      margin: auto;
-      padding: 12px 16px;
-      color: var(--ink);
-      background: var(--amber-soft);
-      border-radius: var(--radius);
-      box-shadow: var(--shadow);
-    }
-    .preview-qr {
-      display: grid;
-      grid-template-columns: repeat(7, 1fr);
-      width: 154px;
-      height: 154px;
-      padding: 10px;
-      background: var(--cream);
-      border: 8px solid var(--cream);
-      border-radius: 8px;
-    }
-    .preview-qr span:nth-child(odd) { background: var(--ink); }
-    .preview-qr span:nth-child(3n) { background: var(--ink); }
-    .preview-role-icon { width: 64px; height: 64px; color: var(--accent, var(--amber)); }
-    .preview-muted { opacity: 0.65; }
-    @media (min-width: 700px) {
-      .preview-notice, .preview-nav { margin-right: 20px; margin-left: 20px; }
-    }
-  </style>
+  <link rel="stylesheet" href="preview.css">
 </head>
 <body>
   <h1 class="sr-only">Prévisualisation locale de Loup-Garou de Thiercelieux</h1>
+  <div class="scene" aria-hidden="true">
+    <div class="scene-stars"></div>
+    <div class="scene-moon"></div>
+    <svg class="scene-forest scene-forest-back" viewBox="0 0 1440 320" preserveAspectRatio="none">
+      <path d="M0 320V260l30-80 30 80 25-50 30 50 35-95 35 95 30-55 35 55 40-105 40 105 30-60 35 60 40-90 40 90 35-50 35 50 40-110 40 110 30-55 35 55 40-85 40 85 35-50 35 50 40-100 40 100 30-55 35 55 40-90 40 90 35-50 35 50 40-105 40 105 30-60 35 60 40-80 40 80v60Z"/>
+    </svg>
+    <svg class="scene-forest scene-forest-front" viewBox="0 0 1440 320" preserveAspectRatio="none">
+      <path d="M0 320V275l35-95 35 95 30-55 35 55 40-120 40 120 35-65 35 65 45-105 45 105 35-60 35 60 45-130 45 130 35-70 35 70 45-110 45 110 35-60 35 60 45-120 45 120 35-65 35 65 45-100 45 100 35-55 35 55 45-115 45 115 35-65 35 65v45Z"/>
+    </svg>
+    <div class="scene-mist"></div>
+  </div>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-title">Loup-Garou</span>
-      <span class="brand-sub">Thiercelieux · preview</span>
+      <svg class="brand-mark" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M8 7l8 7h16l8-7-3 14c0 12-6 20-13 20S11 33 11 21L8 7Z"/>
+        <path d="M17 25l5 3 5-3M24 28v5M15 34l9 7 9-7"/>
+      </svg>
+      <span class="brand-copy">
+        <span class="brand-title">Loup-Garou</span>
+        <span class="brand-sub">Thiercelieux · preview</span>
+      </span>
     </div>
     <div class="topbar-meta">
       <span class="chip chip-amber">Données fictives</span>
@@ -178,7 +130,7 @@
     <section id="panel-night" class="preview-screen" role="tabpanel" aria-labelledby="tab-night" data-screen-panel="night" hidden>
       <div class="layout">
         <div class="col">
-          <section class="card banner"><h2>Nuit · Jour 1</h2><p class="note">Nuit 1 — La Voyante</p></section>
+          <section class="card banner phase-banner"><h2>Nuit · Jour 1</h2><p class="note">Nuit 1 — La Voyante</p></section>
           <section class="card private-card">
             <h2>Votre rôle</h2>
             <article class="role-card role-card-lg" style="--accent: #5f8fb3">
@@ -200,7 +152,7 @@
           </section>
         </div>
         <div class="col">
-          <section class="card"><h2>Joueurs</h2><div class="players-grid">
+          <section class="card"><h2>Joueurs</h2><div class="players-grid village-circle">
             <article class="player-card player-you"><span class="player-avatar">C</span><span class="player-name">Camille</span><span class="chip">Voyante</span></article>
             <article class="player-card"><span class="player-avatar">N</span><span class="player-name">Noah</span><span class="chip">En jeu</span></article>
             <article class="player-card"><span class="player-avatar">L</span><span class="player-name">Léa</span><span class="chip">En jeu</span></article>
@@ -214,7 +166,7 @@
     <section id="panel-vote" class="preview-screen" role="tabpanel" aria-labelledby="tab-vote" data-screen-panel="vote" hidden>
       <div class="layout">
         <div class="col">
-          <section class="card banner"><h2>Vote · Jour 2</h2><p class="note note-wolf">Cette nuit : Jules a été découvert sans vie.</p></section>
+          <section class="card banner phase-banner"><h2>Vote · Jour 2</h2><p class="note note-wolf">Cette nuit : Jules a été découvert sans vie.</p></section>
           <section class="card"><h2>Vote du village</h2><p>Votre vote : <strong>Léa</strong>. Vous pouvez le changer tant que le dépouillement n’a pas eu lieu.</p><div class="pick-grid" data-pick-group>
             <button class="pick" type="button" data-pick aria-pressed="false"><span class="pick-avatar">C</span><span class="pick-name">Camille</span></button>
             <button class="pick pick-selected" type="button" data-pick aria-pressed="true"><span class="pick-avatar">L</span><span class="pick-name">Léa</span><span class="chip chip-amber">a voté</span></button>
