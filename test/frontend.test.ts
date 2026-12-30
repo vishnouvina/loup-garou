@@ -35,6 +35,10 @@ interface FrontendHarness {
   setFormValue(key: string, value: string): void;
   formValue(key: string): unknown;
   twoStepButton(label: string, onConfirm: () => unknown, opts?: { key?: string }): FakeElement;
+  confirmation(key: string): unknown;
+  fireTimer(index: number): boolean;
+  playAudioElement(url: string): Promise<boolean>;
+  audioSnapshot(): { pauseCalls: number; cancelCalls: number; currentStop: boolean };
   setStorage(key: string, value: string): void;
   storageKeys(): string[];
   resetSession(): void;
@@ -89,7 +93,7 @@ interface FakeElement {
   remove(): void;
 }
 
-function createHarness(realRender = true): FrontendHarness {
+function createHarness(realRender = true, manualTimers = false): FrontendHarness {
   const source = readFileSync(path.resolve(process.cwd(), 'public/app.js'), 'utf8');
   const instrumentation = `
 globalThis.__frontend = {
@@ -128,6 +132,21 @@ globalThis.__frontend = {
   setFormValue(key, value) { ui.form[key] = value; },
   formValue(key) { return ui.form[key]; },
   twoStepButton: (label, onConfirm, opts) => twoStepButton(label, onConfirm, opts),
+  confirmation(key) { return ui.confirm[key]; },
+  fireTimer(index) {
+    const timer = timers[index];
+    if (!timer || timer.cleared) return false;
+    timer.callback();
+    return true;
+  },
+  playAudioElement,
+  audioSnapshot() {
+    return {
+      pauseCalls: audioStats.pauseCalls,
+      cancelCalls: audioStats.cancelCalls,
+      currentStop: Boolean(audioState.currentStop),
+    };
+  },
   setStorage(key, value) { localStorage.setItem(key, value); },
   storageKeys() {
     const keys = [];
@@ -260,6 +279,30 @@ globalThis.__frontend = {
     constructor(_url: string) { webSockets.push(this); }
     close() { this.readyState = 3; }
   }
+  const timers: Array<{ callback: () => void; cleared: boolean }> = [];
+  const audioStats = { pauseCalls: 0, cancelCalls: 0 };
+  const scheduleTimeout = (callback: () => void, delay?: number): number | NodeJS.Timeout => {
+    if (!manualTimers) return setTimeout(callback, delay);
+    timers.push({ callback, cleared: false });
+    return timers.length;
+  };
+  const cancelTimeout = (id: number | NodeJS.Timeout | null | undefined) => {
+    if (!manualTimers) {
+      if (id !== null && id !== undefined) clearTimeout(id);
+      return;
+    }
+    if (typeof id === 'number') {
+      const timer = timers[id - 1];
+      if (timer) timer.cleared = true;
+    }
+  };
+  class FakeAudio {
+    onended: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(_url: string) {}
+    play() { return new Promise<void>(() => {}); }
+    pause() { audioStats.pauseCalls += 1; }
+  }
   const context = createContext({
     console,
     document,
@@ -270,8 +313,10 @@ globalThis.__frontend = {
       setItem: (key: string, value: string) => localStorage.set(key, value),
       removeItem: (key: string) => localStorage.delete(key),
     },
-    setTimeout,
-    clearTimeout,
+    timers,
+    audioStats,
+    setTimeout: scheduleTimeout,
+    clearTimeout: cancelTimeout,
     setInterval,
     clearInterval,
     requestAnimationFrame: (callback: () => void) => { callback(); return 1; },
@@ -281,7 +326,11 @@ globalThis.__frontend = {
     location: { protocol: 'http:', host: 'localhost', pathname: '/' },
     history: { replaceState: () => undefined },
     navigator: {},
-    window: { addEventListener: () => undefined },
+    Audio: FakeAudio,
+    window: {
+      addEventListener: () => undefined,
+      speechSynthesis: { cancel: () => { audioStats.cancelCalls += 1; } },
+    },
   });
   runInContext(`${source}${instrumentation}`, context, { filename: 'public/app.js' });
   const harness = (context as unknown as { __frontend: FrontendHarness }).__frontend;
@@ -533,4 +582,49 @@ test('le bouton de confirmation ne porte pas de région live interactive', () =>
   const harness = createHarness(false);
   const button = harness.twoStepButton('Supprimer', () => null, { key: 'delete-profile' });
   assert.equal(button.getAttribute('aria-live'), null);
+});
+
+test('un ancien minuteur ne désarme pas une confirmation plus récente', async () => {
+  const harness = createHarness(false, true);
+  let confirmations = 0;
+  const onConfirm = () => { confirmations += 1; };
+  const first = harness.twoStepButton('Supprimer', onConfirm, { key: 'delete-profile' });
+  await harness.click(first);
+  const armed = harness.twoStepButton('Supprimer', onConfirm, { key: 'delete-profile' });
+  await harness.click(armed);
+  assert.equal(confirmations, 1);
+  const rearmed = harness.twoStepButton('Supprimer', onConfirm, { key: 'delete-profile' });
+  await harness.click(rearmed);
+  assert.equal(harness.confirmation('delete-profile'), true);
+  harness.fireTimer(0);
+  assert.equal(harness.confirmation('delete-profile'), true);
+  harness.fireTimer(1);
+  assert.equal(harness.confirmation('delete-profile'), false);
+});
+
+test('un minuteur d’une ancienne session ne désarme pas la nouvelle', async () => {
+  const harness = createHarness(false, true);
+  const first = harness.twoStepButton('Supprimer', () => null, { key: 'delete-profile' });
+  await harness.click(first);
+  harness.resetSession();
+  const second = harness.twoStepButton('Supprimer', () => null, { key: 'delete-profile' });
+  await harness.click(second);
+  assert.equal(harness.confirmation('delete-profile'), true);
+  harness.fireTimer(0);
+  assert.equal(harness.confirmation('delete-profile'), true);
+});
+
+test('le reset de session interrompt l’audio et la voix en cours', async () => {
+  const harness = createHarness(false, true);
+  const playback = harness.playAudioElement('blob:old-session');
+  const before = harness.audioSnapshot();
+  assert.equal(before.pauseCalls, 0);
+  assert.equal(before.cancelCalls, 0);
+  assert.equal(before.currentStop, true);
+  harness.resetSession();
+  const after = harness.audioSnapshot();
+  assert.equal(after.pauseCalls, 1);
+  assert.equal(after.cancelCalls, 1);
+  assert.equal(after.currentStop, false);
+  assert.equal(await playback, false);
 });
