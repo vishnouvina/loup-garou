@@ -134,9 +134,23 @@
           <section class="card private-card role-reveal">
             <h2>Votre rôle</h2>
             <article class="role-card role-card-lg">
-              <svg class="role-illustration" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-eye"/></svg>
+              <svg class="role-landscape" viewBox="0 0 320 120" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                <rect width="320" height="120" fill="#17242a"/>
+                <circle cx="246" cy="30" r="22" fill="#e7dcc3"/>
+                <circle cx="256" cy="24" r="22" fill="#17242a"/>
+                <circle cx="72" cy="24" r="2" fill="#e7dcc3" opacity=".65"/>
+                <circle cx="112" cy="40" r="1.5" fill="#e7dcc3" opacity=".5"/>
+                <circle cx="184" cy="20" r="1.5" fill="#e7dcc3" opacity=".5"/>
+                <path d="M0 88 28 58 48 80 74 42 100 82 126 54 152 86 180 48 208 82 236 58 264 86 292 50 320 82V120H0Z" fill="#294044"/>
+                <path d="M0 104 30 76 54 98 84 66 112 98 142 74 172 100 202 70 234 96 266 72 294 98 320 80V120H0Z" fill="#152a2d"/>
+                <path d="M40 120V84L26 104h28L40 84Z" fill="#0d1b20"/>
+                <path d="M40 102 28 118h24L40 102Z" fill="#0d1b20"/>
+                <path d="M278 120V88l-14 20h28l-14-20Z" fill="#0d1b20"/>
+                <path d="M278 104l-12 16h24l-12-16Z" fill="#0d1b20"/>
+                <path d="M0 104 24 88 48 104 72 86 96 104 120 88 144 104 168 86 192 104 216 88 240 104 264 86 288 104 320 88V120H0Z" fill="#0d1b20"/>
+              </svg>
               <div class="role-paper-meta"><span>Camp village</span><span>Carte secrète</span></div>
-              <h3>Voyante</h3>
+              <div class="role-title-row"><svg class="icon" aria-hidden="true"><use href="#icon-eye"/></svg><h3>Voyante</h3></div>
               <p class="role-desc">Découvrez le rôle d’un joueur chaque nuit</p>
               <p class="role-rule">Le résultat reste dans vos notes privées</p>
             </article>
@@ -154,12 +168,11 @@
           </section>
         </div>
         <div class="col">
-          <section class="card"><h2>Autour de la table</h2><div class="players-grid village-circle">
-            <div class="room-plaque table-center"><span>Salon</span><strong>7K2M</strong></div>
-            <article class="player-card player-you"><span class="player-avatar">C</span><span class="player-name">Camille</span><span class="meta">Vous</span></article>
-            <article class="player-card"><span class="player-avatar">N</span><span class="player-name">Noah</span><span class="meta">En jeu</span></article>
-            <article class="player-card"><span class="player-avatar">L</span><span class="player-name">Léa</span><span class="meta">En jeu</span></article>
-            <article class="player-card player-dead"><span class="player-avatar">J</span><span class="player-name">Jules</span><span class="meta">Éliminé</span></article>
+          <section class="card"><h2>Joueurs</h2><div class="players-grid">
+            <article class="player-card player-you"><span class="player-avatar">C</span><div class="player-info"><span class="player-name">Camille</span><span class="meta">Vous</span></div></article>
+            <article class="player-card"><span class="player-avatar">N</span><div class="player-info"><span class="player-name">Noah</span><span class="meta">En jeu</span></div></article>
+            <article class="player-card"><span class="player-avatar">L</span><div class="player-info"><span class="player-name">Léa</span><span class="meta">En jeu</span></div></article>
+            <article class="player-card player-dead"><span class="player-avatar">J</span><div class="player-info"><span class="player-name">Jules</span><span class="meta">Éliminé</span></div></article>
           </div></section>
           <section class="card"><h2>Chronique</h2><ol class="narrative-list">
             <li class="narrative-item"><span class="narrative-meta">Nuit 1 · <span class="narrative-time">23:12</span></span><p>Action de la Voyante enregistrée</p></li>
