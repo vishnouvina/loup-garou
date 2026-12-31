@@ -12,9 +12,13 @@ test('la migration convertit les anciens doublons en Villageois et initialise le
   const storage = new LocalStorage(dataDir);
   const legacy = createInitialState('OLD') as unknown as Record<string, unknown>;
   legacy.roleCounts = { chasseur: 1, cupidon: 2, loup: 2, petite_fille: 2, villageois: 2, sorciere: 2, voleur: 2, voyante: 2 };
-  for (const field of ['mayorId', 'mayorRound', 'mayorCandidateIds', 'mayorResults', 'villageTieCandidateIds']) {
+  for (const field of ['mayorId', 'pendingMayorSuccessorId', 'successionReturn', 'mayorRound', 'mayorCandidateIds', 'mayorResults', 'villageTieCandidateIds']) {
     delete legacy[field];
   }
+  legacy.lastVoteResult = {
+    day: 1, votes: { a: 'b', c: 'b' }, eliminatedId: 'b', deadIds: ['b'],
+    tie: false, tieBrokenByMayor: false, global: false,
+  };
   writeFileSync(storage.stateFile, JSON.stringify(legacy), { mode: 0o600 });
 
   const loaded = storage.loadState();
@@ -27,6 +31,9 @@ test('la migration convertit les anciens doublons en Villageois et initialise le
   assert.equal(loaded.roleCounts.villageois, 7);
   assert.equal(Object.values(loaded.roleCounts).reduce((sum, count) => sum + count, 0), 15);
   assert.equal(loaded.mayorId, null);
+  assert.equal(loaded.pendingMayorSuccessorId, null);
+  assert.equal(loaded.successionReturn, 'night');
+  assert.deepEqual(loaded.lastVoteResult?.voteCounts, { b: 2 });
   assert.equal(loaded.mayorRound, 1);
   assert.deepEqual(loaded.mayorCandidateIds, []);
   assert.deepEqual(loaded.mayorResults, []);

@@ -12,7 +12,7 @@ export const ROLE_IDS = [
 
 export type RoleId = (typeof ROLE_IDS)[number];
 export type Team = 'village' | 'loups';
-export type Phase = 'lobby' | 'mayor' | 'night' | 'day' | 'vote' | 'reveal' | 'hunter' | 'game_over';
+export type Phase = 'lobby' | 'mayor' | 'night' | 'day' | 'vote' | 'reveal' | 'hunter' | 'succession' | 'game_over';
 export type PublicPhase = Phase | 'waiting';
 export type NightStep = 'thief' | 'cupid' | 'salvateur' | 'loups' | 'voyante' | 'sorciere';
 export type Winner = 'village' | 'loups' | 'amoureux' | 'egalite';
@@ -102,6 +102,7 @@ export interface NightState {
 export interface VoteResult {
   day: number;
   votes: Record<string, string>;
+  voteCounts: Record<string, number>;
   eliminatedId: string | null;
   deadIds: string[];
   tie: boolean;
@@ -146,6 +147,8 @@ export interface GameState {
   clients: Client[];
   masterClientId: string | null;
   mayorId: string | null;
+  pendingMayorSuccessorId: string | null;
+  successionReturn: 'night' | 'vote';
   mayorRound: number;
   mayorCandidateIds: string[];
   mayorResults: MayorResult[];
@@ -206,6 +209,7 @@ export interface PublicState {
   clients: PublicClient[];
   masterClientId: string | null;
   mayorId: string | null;
+  pendingMayorSuccessorId: string | null;
   mayorRound: number;
   mayorCandidateIds: string[];
   mayorResults: MayorResult[];
@@ -246,6 +250,7 @@ export interface PlayerPrivateView {
   salvateurPreviousTargetId: string | null;
   voteTargetId: string | null;
   hunterPending: boolean;
+  mayorSuccessionPending: boolean;
   actionSubmitted: boolean;
   actionSkipped: boolean;
 }

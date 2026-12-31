@@ -7,7 +7,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     name: 'Chasseur',
     team: 'village',
     description: 'Une dernière balle pour venger sa mort.',
-    rule: 'Lorsqu’il meurt, il choisit un autre joueur et l’élimine aussitôt.',
+    rule: 'Lorsqu’il meurt, il doit choisir un autre joueur vivant et l’éliminer aussitôt. Il ne peut pas passer son tir.',
     accent: '#c98b4b',
   },
   cupidon: {
@@ -55,7 +55,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     name: 'Voleur',
     team: 'village',
     description: 'Le destin aime les cartes cachées.',
-    rule: 'Lors de la première nuit, peut échanger son rôle contre une carte écartée. Sans carte écartée, il conserve son rôle.',
+    rule: 'Lors de la première nuit, peut échanger son rôle contre une carte écartée. Si les deux cartes écartées sont des Loups-Garous, il doit obligatoirement en prendre une.',
     accent: '#b59a5b',
   },
   voyante: {

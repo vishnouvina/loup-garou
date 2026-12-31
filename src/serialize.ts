@@ -51,6 +51,7 @@ export function serializePublic(state: GameState): PublicState {
     })),
     masterClientId: state.masterClientId,
     mayorId: state.mayorId,
+    pendingMayorSuccessorId: state.pendingMayorSuccessorId,
     mayorRound: state.mayorRound,
     mayorCandidateIds: [...state.mayorCandidateIds],
     mayorResults: state.mayorResults.map((result) => ({ ...result, votes: {}, voteCounts: { ...result.voteCounts }, candidateIds: [...result.candidateIds] })),
@@ -95,6 +96,7 @@ function emptyPrivateView(): PlayerPrivateView {
     salvateurPreviousTargetId: null,
     voteTargetId: null,
     hunterPending: false,
+    mayorSuccessionPending: false,
     actionSubmitted: false,
     actionSkipped: false,
   };
@@ -141,6 +143,7 @@ function serializePlayerPrivate(state: GameState, player: Player | null, engine:
       : null,
     voteTargetId: state.votes[player.id] ?? null,
     hunterPending: state.pendingHunters.includes(player.id),
+    mayorSuccessionPending: state.pendingMayorSuccessorId === player.id,
     actionSubmitted: Boolean(night && expectedActionType(night.step, player) && night.actions[player.id]?.type === expectedActionType(night.step, player)),
     actionSkipped: Boolean(night?.skippedIds.includes(player.id)),
   };
@@ -155,7 +158,7 @@ export function serializeForClient(state: GameState, client: Client, engine: Gam
     clientId: client.id,
     clientName: client.name,
     isMaster,
-    masterActionPending: isMaster && state.phase === 'hunter' && !state.settings.revealRoleOnDeath,
+    masterActionPending: isMaster && state.phase === 'succession',
     sharedPlayers: isMaster && state.settings.sharedScreenMode
       ? state.players.map((candidate) => serializePlayerPrivate(state, candidate, engine))
       : [],

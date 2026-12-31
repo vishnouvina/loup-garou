@@ -36,6 +36,8 @@ interface FrontendHarness {
   formValue(key: string): unknown;
   twoStepButton(label: string, onConfirm: () => unknown, opts?: { key?: string }): FakeElement;
   renderNightPanel(): FakeElement;
+  renderHunterPanel(): FakeElement;
+  renderSuccessionPanel(): FakeElement;
   salvateurTarget(): string | null;
   setStorage(key: string, value: string): void;
   storageKeys(): string[];
@@ -77,6 +79,7 @@ interface FakeElement {
   textContent: string;
   className: string;
   value: string;
+  style: { setProperty(name: string, value: string): void };
   listeners: Map<string, Array<(...args: unknown[]) => unknown>>;
   append(...nodes: unknown[]): void;
   replaceChildren(...nodes: unknown[]): void;
@@ -131,6 +134,8 @@ globalThis.__frontend = {
   formValue(key) { return ui.form[key]; },
   twoStepButton: (label, onConfirm, opts) => twoStepButton(label, onConfirm, opts),
   renderNightPanel: () => renderNightPanel(),
+  renderHunterPanel: () => renderHunterPanel(),
+  renderSuccessionPanel: () => renderSuccessionPanel(),
   salvateurTarget() { return ui.salvateurTarget; },
   setStorage(key, value) { localStorage.setItem(key, value); },
   storageKeys() {
@@ -170,6 +175,7 @@ globalThis.__frontend = {
       textContent: '',
       className: '',
       value: '',
+      style: { setProperty() {} },
       listeners: new Map(),
       append(...nodes: unknown[]) {
         for (const node of nodes) {
@@ -567,4 +573,76 @@ test('le Salvateur exclut la cible précédente et peut se protéger dans l’in
   assert.equal(harness.salvateurTarget(), 'salvateur');
   const updated = harness.renderNightPanel().querySelectorAll('button');
   assert.equal(updated.at(-1)?.getAttribute('disabled'), null);
+});
+
+test('le Voleur ne peut pas conserver son rôle quand les deux cartes écartées sont des loups', () => {
+  const harness = createHarness(false);
+  harness.applyState({
+    public: {
+      phase: 'night', day: 1, night: { number: 1, step: 'thief' }, revision: 1,
+      players: [{ id: 'thief', name: 'Voleur', alive: true, photo: null }],
+      clients: [], settings: { sharedScreenMode: false },
+    },
+    you: {
+      playerId: 'thief', isMaster: false, role: { id: 'voleur', name: 'Voleur' },
+      actionSubmitted: false, actionSkipped: false,
+      extraCards: [
+        { id: 'loup', name: 'Loup-Garou', accent: '#b04343' },
+        { id: 'loup', name: 'Loup-Garou', accent: '#b04343' },
+      ],
+    },
+  });
+
+  const buttons = harness.renderNightPanel().querySelectorAll('button');
+  assert.equal(buttons.length, 3);
+  assert.equal(buttons.filter((button) => button.className === 'btn').length, 0);
+  assert.equal(buttons.filter((button) => button.className === 'btn btn-primary').length, 1);
+  assert.equal(buttons.at(-1)?.getAttribute('disabled'), '');
+});
+
+test('le Chasseur doit choisir une cible dans l’interface sans bouton pour passer', () => {
+  const harness = createHarness(false);
+  harness.applyState({
+    public: {
+      phase: 'hunter', day: 1, revision: 2, pendingHunters: ['hunter'],
+      players: [
+        { id: 'hunter', name: 'Chasseur', alive: false, photo: null },
+        { id: 'target', name: 'Cible', alive: true, photo: null },
+      ],
+      clients: [], settings: { sharedScreenMode: false, revealRoleOnDeath: true },
+    },
+    you: { playerId: 'hunter', isMaster: false, role: { id: 'chasseur' }, hunterPending: true },
+  });
+
+  const buttons = harness.renderHunterPanel().querySelectorAll('button');
+  assert.equal(buttons.length, 1);
+  assert.equal(buttons[0]?.className, 'pick');
+  assert.equal(buttons.some((button) => button.className.includes('btn-ghost')), false);
+});
+
+test('le maire éliminé choisit son successeur dans l’interface', async () => {
+  const harness = createHarness(false);
+  const requests: Array<{ route: string; options: ApiOptions | undefined }> = [];
+  harness.setApi((route, options) => {
+    requests.push({ route, options });
+    return null;
+  });
+  harness.applyState({
+    public: {
+      phase: 'succession', day: 2, revision: 3, pendingMayorSuccessorId: 'mayor',
+      players: [
+        { id: 'mayor', name: 'Ancien maire', alive: false, photo: null },
+        { id: 'successor', name: 'Successeur', alive: true, photo: null },
+      ],
+      clients: [], settings: { sharedScreenMode: false, revealRoleOnDeath: true },
+    },
+    you: { playerId: 'mayor', isMaster: false, mayorSuccessionPending: true },
+  });
+
+  const buttons = harness.renderSuccessionPanel().querySelectorAll('button');
+  assert.equal(buttons.length, 1);
+  await harness.click(buttons[0]!);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.route, '/api/actions/mayor-succession');
+  assert.equal((requests[0]?.options?.body as { targetId?: string })?.targetId, 'successor');
 });

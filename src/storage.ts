@@ -25,6 +25,8 @@ function migrateState(state: GameState): GameState {
     state.roleCounts = normalizeRoleCounts(state.roleCounts);
   }
   state.mayorId ??= null;
+  state.pendingMayorSuccessorId ??= null;
+  state.successionReturn ??= 'night';
   state.mayorRound ??= 1;
   state.mayorCandidateIds ??= [];
   state.mayorResults ??= [];
@@ -72,6 +74,10 @@ function migrateState(state: GameState): GameState {
   state.lastNightDeadIds ??= [];
   state.villageTieCandidateIds ??= [];
   if (state.lastVoteResult) {
+    state.lastVoteResult.voteCounts ??= Object.values(state.lastVoteResult.votes ?? {}).reduce<Record<string, number>>((counts, targetId) => {
+      counts[targetId] = (counts[targetId] ?? 0) + 1;
+      return counts;
+    }, {});
     state.lastVoteResult.tieBrokenByMayor ??= false;
     state.lastVoteResult.global ??= false;
   }

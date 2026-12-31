@@ -49,7 +49,7 @@ test('la sérialisation sépare rôles, tokens et audio du maître', async () =>
   assert.equal(hiddenHunter.public.narrative.at(-1)?.phase, 'waiting');
   assert.equal(hiddenHunter.public.narrative.at(-1)?.text, 'Une action doit encore être résolue avant que le village ne continue.');
   assert.equal(hiddenHunter.you.hunterPending, true);
-  assert.equal(hiddenHunter.you.masterActionPending, true);
+  assert.equal(hiddenHunter.you.masterActionPending, false);
   assert.equal(hiddenHunter.you.audioQueue.at(-1)?.text, 'Une action doit encore être résolue avant que le village ne continue.');
   assert.equal(hiddenHunter.you.audioQueue.at(-1)?.audioUrl, null);
   assert.equal(hiddenHunter.you.audioQueue.at(-1)?.status, 'disabled');
@@ -57,6 +57,16 @@ test('la sérialisation sépare rôles, tokens et audio du maître', async () =>
   assert.equal(hiddenOther.public.phase, 'waiting');
   assert.equal(hiddenOther.you.masterActionPending, false);
   assert.equal(hiddenOther.you.hunterPending, false);
+
+  state.phase = 'succession';
+  state.pendingHunters = [];
+  state.pendingMayorSuccessorId = first.id;
+  const succession = serializeForClient(state, master, engine);
+  assert.equal(succession.public.phase, 'succession');
+  assert.equal(succession.public.pendingMayorSuccessorId, first.id);
+  assert.equal(succession.you.mayorSuccessionPending, true);
+  assert.equal(succession.you.masterActionPending, true);
+  assert.equal(serializeForClient(state, other, engine).you.mayorSuccessionPending, false);
 });
 
 test('la nuit, la meute et les bulletins restent cachés pendant l’élection du maire', async () => {
