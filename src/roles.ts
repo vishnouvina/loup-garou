@@ -15,7 +15,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     name: 'Cupidon',
     team: 'village',
     description: 'Deux cœurs liés, un destin commun.',
-    rule: 'Lors de la première nuit, désigne deux amoureux. Si l’un meurt, l’autre meurt aussi.',
+    rule: 'Lors de la première nuit, désigne deux amoureux. Si l’un meurt, l’autre meurt aussi. Seule une paire formée d’un Loup-Garou et d’un Villageois gagne ensemble lorsqu’elle est seule en vie.',
     accent: '#d77c8d',
   },
   loup: {
@@ -23,7 +23,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     name: 'Simple Loup-Garou',
     team: 'loups',
     description: 'Sous la lune, la meute ne fait qu’une.',
-    rule: 'Chaque nuit, les loups choisissent ensemble une victime. Ils gagnent à égalité numérique avec les villageois.',
+    rule: 'Chaque nuit, les loups choisissent ensemble une victime. Ils gagnent lorsque le dernier Villageois est éliminé.',
     accent: '#b04343',
   },
   petite_fille: {

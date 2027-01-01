@@ -3,7 +3,7 @@ import test from 'node:test';
 import { GameEngine, GameError, createInitialState } from '../src/engine.js';
 import { serializeForClient, serializePublic } from '../src/serialize.js';
 import { normalizeRoleCounts } from '../src/roles.js';
-import type { GameState, NightAction, RoleId } from '../src/types.js';
+import type { GameState, NightAction, Player, RoleId, Winner } from '../src/types.js';
 
 async function setup(counts: Partial<Record<RoleId, number>>, playerCount = 6, onChange?: (state: GameState) => void) {
   const state = createInitialState('TEST');
@@ -31,6 +31,10 @@ function playerByRole(state: GameState, roleId: RoleId) {
   const player = state.players.find((candidate) => candidate.roleId === roleId);
   assert.ok(player, `Rôle ${roleId} absent`);
   return player;
+}
+
+function currentWinner(engine: GameEngine): Winner | null {
+  return (engine as unknown as { determineWinner(): Winner | null }).determineWinner();
 }
 
 function startGameAndElectMayor(state: GameState, engine: GameEngine, keepMayor = false): void {
@@ -402,6 +406,63 @@ test('les amoureux meurent en chaîne et le Chasseur peut venger sa mort', async
   assert.equal(wolf.alive, false);
   assert.equal(state.phase, 'game_over');
   assert.equal(state.winner, 'village');
+});
+
+test('seule une paire mixte loup-villageois remporte la victoire des amoureux', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 2, petite_fille: 0, villageois: 4, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const wolves = state.players.filter((player) => player.roleId === 'loup');
+  const villagers = state.players.filter((player) => player.roleId === 'villageois');
+  assert.equal(wolves.length, 2);
+  assert.equal(villagers.length, 4);
+  const firstWolf = wolves[0]!;
+  const secondWolf = wolves[1]!;
+  const firstVillager = villagers[0]!;
+  const secondVillager = villagers[1]!;
+  const isolate = (...players: Player[]) => {
+    for (const player of state.players) {
+      player.alive = players.includes(player);
+      player.lovers = [];
+    }
+  };
+  const link = (first: Player, second: Player) => {
+    first.lovers = [second.id];
+    second.lovers = [first.id];
+  };
+
+  isolate(firstWolf, firstVillager);
+  link(firstWolf, firstVillager);
+  assert.equal(currentWinner(engine), 'amoureux');
+
+  isolate(firstVillager, secondVillager);
+  link(firstVillager, secondVillager);
+  assert.equal(currentWinner(engine), 'village');
+
+  isolate(firstWolf, secondWolf);
+  link(firstWolf, secondWolf);
+  assert.equal(currentWinner(engine), 'loups');
+});
+
+test('les loups gagnent au dernier Villageois et non à la parité numérique', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 2, petite_fille: 0, villageois: 4, sorciere: 0, voleur: 0, voyante: 0 });
+  startGameAndElectMayor(state, engine);
+  const villagers = state.players.filter((player) => player.roleId === 'villageois');
+  assert.equal(villagers.length, 4);
+  for (const player of villagers.slice(2)) player.alive = false;
+  assert.equal(currentWinner(engine), null);
+
+  villagers[0]!.alive = false;
+  assert.equal(currentWinner(engine), null);
+
+  villagers[1]!.alive = false;
+  assert.equal(currentWinner(engine), 'loups');
+  const internals = engine as unknown as { applyWinnerIfAny(): boolean; commit(): void };
+  assert.equal(internals.applyWinnerIfAny(), true);
+  internals.commit();
+  assert.equal(state.winner, 'loups');
+  assert.equal(state.phase, 'game_over');
+  assert.match(state.narrative.at(-1)?.text ?? '', /dernier Villageois/);
+  assert.doesNotMatch(state.narrative.at(-1)?.text ?? '', /aussi nombreuse/);
 });
 
 test('la vengeance nocturne reste neutre quand le rôle du Chasseur est secret', async () => {

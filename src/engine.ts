@@ -1311,9 +1311,9 @@ export class GameEngine {
     this.state.pendingHunters = [];
     this.state.pendingMayorSuccessorId = null;
     const text = winner === 'amoureux'
-      ? 'Il ne reste que deux cœurs dans Thiercelieux. Les amoureux gagnent ensemble cette partie.'
+      ? 'Le Loup-Garou et le Villageois amoureux sont les seuls survivants. Les amoureux gagnent ensemble cette partie.'
       : winner === 'loups'
-        ? 'La meute est désormais aussi nombreuse que le village. Les Loups-Garous l’emportent.'
+        ? 'Le dernier Villageois a été éliminé. Les Loups-Garous l’emportent.'
         : winner === 'village'
           ? 'Le dernier Loup-Garou a été démasqué. Le village de Thiercelieux est sauvé.'
           : 'La partie se termine sans vainqueur.';
@@ -1324,10 +1324,11 @@ export class GameEngine {
   private determineWinner(): Winner | null {
     const living = this.livingPlayers();
     if (living.length === 0) return 'egalite';
-    if (living.length === 2 && living[0]?.lovers.includes(living[1]?.id ?? '')) return 'amoureux';
     const wolves = living.filter((player) => isWolf(player.roleId)).length;
+    const [first, second] = living;
+    if (living.length === 2 && first && second && first.lovers.includes(second.id) && isWolf(first.roleId) !== isWolf(second.roleId)) return 'amoureux';
     if (wolves === 0) return 'village';
-    if (wolves >= living.length - wolves) return 'loups';
+    if (wolves === living.length) return 'loups';
     return null;
   }
 
