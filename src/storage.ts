@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSyn
 import path from 'node:path';
 import { createInitialState } from './engine.js';
 import { DEFAULT_ROLE_COUNTS, normalizeRoleCounts } from './roles.js';
-import type { GameState } from './types.js';
+import { CURRENT_RULES_VERSION, type GameState } from './types.js';
 
 export interface AppConfig {
   apiKey: string;
@@ -19,6 +19,12 @@ export const DEFAULT_CONFIG: AppConfig = {
 };
 
 function migrateState(state: GameState): GameState {
+  if (typeof state.rulesVersion !== 'number' || !Number.isInteger(state.rulesVersion) || state.rulesVersion < 1) {
+    state.rulesVersion = CURRENT_RULES_VERSION;
+  }
+  if (state.rulesVersion > CURRENT_RULES_VERSION) {
+    throw new Error('La sauvegarde utilise une version de règles plus récente que le moteur.');
+  }
   state.roleCounts ??= { ...DEFAULT_ROLE_COUNTS };
   state.roleCounts.salvateur ??= 0;
   if (state.phase === 'lobby') {

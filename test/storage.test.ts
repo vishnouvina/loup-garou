@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { GameEngine, createInitialState } from '../src/engine.js';
 import { DEFAULT_CONFIG, LocalStorage } from '../src/storage.js';
+import { CURRENT_RULES_VERSION } from '../src/types.js';
 
 test('la migration convertit les anciens doublons en Villageois et initialise le maire', (t) => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-storage-'));
@@ -12,7 +13,7 @@ test('la migration convertit les anciens doublons en Villageois et initialise le
   const storage = new LocalStorage(dataDir);
   const legacy = createInitialState('OLD') as unknown as Record<string, unknown>;
   legacy.roleCounts = { chasseur: 1, cupidon: 2, loup: 2, petite_fille: 2, villageois: 2, sorciere: 2, voleur: 2, voyante: 2 };
-  for (const field of ['mayorId', 'pendingMayorSuccessorId', 'successionReturn', 'mayorRound', 'mayorCandidateIds', 'mayorResults', 'villageTieCandidateIds']) {
+  for (const field of ['rulesVersion', 'mayorId', 'pendingMayorSuccessorId', 'successionReturn', 'mayorRound', 'mayorCandidateIds', 'mayorResults', 'villageTieCandidateIds']) {
     delete legacy[field];
   }
   legacy.lastVoteResult = {
@@ -22,6 +23,7 @@ test('la migration convertit les anciens doublons en Villageois et initialise le
   writeFileSync(storage.stateFile, JSON.stringify(legacy), { mode: 0o600 });
 
   const loaded = storage.loadState();
+  assert.equal(loaded.rulesVersion, CURRENT_RULES_VERSION);
   assert.equal(loaded.roleCounts.cupidon, 1);
   assert.equal(loaded.roleCounts.petite_fille, 1);
   assert.equal(loaded.roleCounts.sorciere, 1);
@@ -38,6 +40,42 @@ test('la migration convertit les anciens doublons en Villageois et initialise le
   assert.deepEqual(loaded.mayorCandidateIds, []);
   assert.deepEqual(loaded.mayorResults, []);
   assert.deepEqual(loaded.villageTieCandidateIds, []);
+});
+
+test('la migration des versions de règles préserve les parties et refuse le futur', (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loup-garou-storage-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const storage = new LocalStorage(dataDir);
+  const ongoing = createInitialState('OLD') as unknown as Record<string, unknown>;
+  delete ongoing.rulesVersion;
+  ongoing.phase = 'day';
+  writeFileSync(storage.stateFile, JSON.stringify(ongoing), { mode: 0o600 });
+  const loadedOngoing = storage.loadState();
+  assert.equal(loadedOngoing.rulesVersion, CURRENT_RULES_VERSION);
+  assert.equal(loadedOngoing.phase, 'day');
+
+  const finished = createInitialState('OLD') as unknown as Record<string, unknown>;
+  delete finished.rulesVersion;
+  finished.phase = 'game_over';
+  finished.winner = 'amoureux';
+  writeFileSync(storage.stateFile, JSON.stringify(finished), { mode: 0o600 });
+  const loadedFinished = storage.loadState();
+  assert.equal(loadedFinished.rulesVersion, CURRENT_RULES_VERSION);
+  assert.equal(loadedFinished.winner, 'amoureux');
+
+  const future = createInitialState('FUTUR') as unknown as Record<string, unknown>;
+  future.rulesVersion = CURRENT_RULES_VERSION + 1;
+  writeFileSync(storage.stateFile, JSON.stringify(future), { mode: 0o600 });
+  const loadedFuture = storage.loadState();
+  assert.equal(loadedFuture.phase, 'lobby');
+  assert.equal(loadedFuture.rulesVersion, CURRENT_RULES_VERSION);
+  assert.equal(existsSync(`${storage.stateFile}.corrupt`), true);
+  assert.match(storage.recoveryWarning ?? '', /illisible/);
+
+  const restarted = createInitialState('RESTART');
+  restarted.rulesVersion = 0;
+  new GameEngine(restarted).restart();
+  assert.equal(restarted.rulesVersion, CURRENT_RULES_VERSION);
 });
 
 test('le redémarrage normalise une ancienne partie qui n’est pas dans le salon', (t) => {

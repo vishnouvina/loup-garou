@@ -12,6 +12,7 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/src/index.js",
     "test": "tsx --test test/*.test.ts",
+    "test:simulations": "tsx --test test/simulation.test.ts",
     "check": "tsc --noEmit -p tsconfig.json && npm run check:public",
     "check:public": "tsc -p tsconfig.public.json && tsc -p tsconfig.host.json"
   },
