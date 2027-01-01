@@ -51,14 +51,20 @@ export function serializePublic(state: GameState): PublicState {
     })),
     masterClientId: state.masterClientId,
     mayorId: state.mayorId,
+    pendingMayorSuccessorId: state.pendingMayorSuccessorId,
     mayorRound: state.mayorRound,
     mayorCandidateIds: [...state.mayorCandidateIds],
     mayorResults: state.mayorResults.map((result) => ({ ...result, votes: {}, voteCounts: { ...result.voteCounts }, candidateIds: [...result.candidateIds] })),
     night: state.night && publicPhase !== 'mayor' && publicPhase !== 'waiting' ? { number: state.night.number, step: state.night.step } : null,
-    votes: state.phase === 'vote' || state.phase === 'mayor' ? {} : { ...state.votes },
+    votes: {},
     ballotCount: Object.keys(state.votes).length,
     villageTieCandidateIds: [...state.villageTieCandidateIds],
-    lastVoteResult: state.lastVoteResult,
+    lastVoteResult: state.lastVoteResult ? {
+      ...state.lastVoteResult,
+      votes: {},
+      voteCounts: { ...state.lastVoteResult.voteCounts },
+      deadIds: [...state.lastVoteResult.deadIds],
+    } : null,
     lastNightDeadIds: [...state.lastNightDeadIds],
     pendingHunters: state.settings.revealRoleOnDeath ? [...state.pendingHunters] : [],
     winner: state.winner,
@@ -92,8 +98,10 @@ function emptyPrivateView(): PlayerPrivateView {
     spyEnabled: false,
     spyObservations: [],
     witchVictimIds: [],
+    salvateurPreviousTargetId: null,
     voteTargetId: null,
     hunterPending: false,
+    mayorSuccessionPending: false,
     actionSubmitted: false,
     actionSkipped: false,
   };
@@ -103,6 +111,7 @@ function expectedActionType(step: NightStep, player: Player): NightAction['type'
   switch (step) {
     case 'thief': return 'thief';
     case 'cupid': return 'cupid';
+    case 'salvateur': return 'salvateur';
     case 'loups':
       if (player.roleId === 'loup') return 'wolf';
       if (player.roleId === 'petite_fille') return 'spy';
@@ -134,8 +143,12 @@ function serializePlayerPrivate(state: GameState, player: Player | null, engine:
     spyEnabled: isSpying,
     spyObservations: player.spyObservations.map((observation) => ({ ...observation })),
     witchVictimIds: player.roleId === 'sorciere' && night?.step === 'sorciere' ? engine.getWitchVictimIds() : [],
+    salvateurPreviousTargetId: player.roleId === 'salvateur' && night && player.salvateurLastNight === night.number - 1
+      ? player.salvateurLastTargetId
+      : null,
     voteTargetId: state.votes[player.id] ?? null,
     hunterPending: state.pendingHunters.includes(player.id),
+    mayorSuccessionPending: state.pendingMayorSuccessorId === player.id,
     actionSubmitted: Boolean(night && expectedActionType(night.step, player) && night.actions[player.id]?.type === expectedActionType(night.step, player)),
     actionSkipped: Boolean(night?.skippedIds.includes(player.id)),
   };
@@ -150,7 +163,7 @@ export function serializeForClient(state: GameState, client: Client, engine: Gam
     clientId: client.id,
     clientName: client.name,
     isMaster,
-    masterActionPending: isMaster && state.phase === 'hunter' && !state.settings.revealRoleOnDeath,
+    masterActionPending: isMaster && state.phase === 'succession',
     sharedPlayers: isMaster && state.settings.sharedScreenMode
       ? state.players.map((candidate) => serializePlayerPrivate(state, candidate, engine))
       : [],

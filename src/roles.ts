@@ -7,7 +7,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     name: 'Chasseur',
     team: 'village',
     description: 'Une dernière balle pour venger sa mort.',
-    rule: 'Lorsqu’il meurt, il choisit un autre joueur et l’élimine aussitôt.',
+    rule: 'Lorsqu’il meurt, il doit choisir un autre joueur vivant et l’éliminer aussitôt. Il ne peut pas passer son tir.',
     accent: '#c98b4b',
   },
   cupidon: {
@@ -55,7 +55,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     name: 'Voleur',
     team: 'village',
     description: 'Le destin aime les cartes cachées.',
-    rule: 'Lors de la première nuit, peut échanger son rôle contre une carte écartée. Sans carte écartée, il conserve son rôle.',
+    rule: 'Lors de la première nuit, peut échanger son rôle contre une carte écartée. Si les deux cartes écartées sont des Loups-Garous, il doit obligatoirement en prendre une.',
     accent: '#b59a5b',
   },
   voyante: {
@@ -66,6 +66,14 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     rule: 'Chaque nuit, découvre secrètement le rôle exact d’un autre joueur.',
     accent: '#5f8fb3',
   },
+  salvateur: {
+    id: 'salvateur',
+    name: 'Salvateur',
+    team: 'village',
+    description: 'Une main protectrice veille sur le village pendant son sommeil.',
+    rule: 'Chaque nuit, protège un joueur vivant, y compris vous-même : il résiste uniquement à la morsure des loups. Le poison, le chagrin des amoureux et la balle du Chasseur ne sont pas couverts. Impossible de protéger la même personne deux nuits de suite.',
+    accent: '#c9a75d',
+  },
 };
 
 export const DEFAULT_ROLE_COUNTS: Record<RoleId, number> = {
@@ -73,10 +81,11 @@ export const DEFAULT_ROLE_COUNTS: Record<RoleId, number> = {
   cupidon: 1,
   loup: 2,
   petite_fille: 1,
-  villageois: 7,
+  villageois: 6,
   sorciere: 1,
   voleur: 1,
   voyante: 1,
+  salvateur: 1,
 };
 
 export function maxCountForRole(roleId: RoleId): number {

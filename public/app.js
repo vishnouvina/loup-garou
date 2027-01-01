@@ -110,16 +110,17 @@ function showPinModal(pin, name) {
   confirm.focus();
 }
 
-const ROLE_IDS = ['chasseur', 'cupidon', 'loup', 'petite_fille', 'villageois', 'sorciere', 'voleur', 'voyante'];
+const ROLE_IDS = ['chasseur', 'cupidon', 'loup', 'petite_fille', 'villageois', 'sorciere', 'salvateur', 'voleur', 'voyante'];
 
 const ROLE_META = {
-  chasseur: { id: 'chasseur', name: 'Chasseur', team: 'village', description: 'Une dernière balle pour venger sa mort.', rule: 'Lorsqu’il meurt, il choisit un autre joueur et l’élimine aussitôt.', accent: '#c98b4b' },
+  chasseur: { id: 'chasseur', name: 'Chasseur', team: 'village', description: 'Une dernière balle pour venger sa mort.', rule: 'Lorsqu’il meurt, il doit choisir un autre joueur vivant et l’éliminer aussitôt. Il ne peut pas passer son tir.', accent: '#c98b4b' },
   cupidon: { id: 'cupidon', name: 'Cupidon', team: 'village', description: 'Deux cœurs liés, un destin commun.', rule: 'Lors de la première nuit, désigne deux amoureux. Si l’un meurt, l’autre meurt aussi.', accent: '#d77c8d' },
   loup: { id: 'loup', name: 'Simple Loup-Garou', team: 'loups', description: 'Sous la lune, la meute ne fait qu’une.', rule: 'Chaque nuit, les loups choisissent ensemble une victime. Ils gagnent à égalité numérique avec les villageois.', accent: '#b04343' },
   petite_fille: { id: 'petite_fille', name: 'Petite Fille', team: 'village', description: 'Un regard derrière les arbres.', rule: 'Pendant le vote des loups, peut ouvrir les yeux à tout moment pour découvrir leur cible. Aucun suspect ni mort liée à l’espionnage.', accent: '#7ca6a0' },
   villageois: { id: 'villageois', name: 'Simple Villageois', team: 'village', description: 'Le courage ordinaire des gens du village.', rule: 'Ne possède aucun pouvoir nocturne. Sa voix et son vote sont ses seules armes.', accent: '#8b9a72' },
   sorciere: { id: 'sorciere', name: 'Sorcière', team: 'village', description: 'Deux fioles, deux choix irréversibles.', rule: 'Possède une potion de guérison et une potion de poison, utilisables une seule fois chacune dans toute la partie.', accent: '#8c72ad' },
-  voleur: { id: 'voleur', name: 'Voleur', team: 'village', description: 'Le destin aime les cartes cachées.', rule: 'Lors de la première nuit, peut échanger son rôle contre une carte écartée. Sans carte écartée, il conserve son rôle.', accent: '#b59a5b' },
+  salvateur: { id: 'salvateur', name: 'Salvateur', team: 'village', description: 'Une main protectrice veille sur le village pendant son sommeil.', rule: 'Chaque nuit, protège un joueur vivant, y compris vous-même : il résiste uniquement à la morsure des loups. Le poison, le chagrin des amoureux et la balle du Chasseur ne sont pas couverts. Impossible de protéger la même personne deux nuits de suite.', accent: '#c9a75d' },
+  voleur: { id: 'voleur', name: 'Voleur', team: 'village', description: 'Le destin aime les cartes cachées.', rule: 'Lors de la première nuit, peut échanger son rôle contre une carte écartée. Si les deux cartes écartées sont des Loups-Garous, il doit obligatoirement en prendre une.', accent: '#b59a5b' },
   voyante: { id: 'voyante', name: 'Voyante', team: 'village', description: 'La vérité se murmure à une seule personne.', rule: 'Chaque nuit, découvre secrètement le rôle exact d’un autre joueur.', accent: '#5f8fb3' },
 };
 
@@ -129,6 +130,7 @@ const ROLE_SVG = {
   loup: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5l7 9M38 5l-7 9"/><path d="M12 15c-2 8 0 15 6 19 3 2 9 2 12 0 6-4 8-11 6-19-4-3-8-4-12-4s-8 1-12 4z"/><path d="M18 23h.01M30 23h.01"/><path d="M24 26v4l-3 2M24 30l3 2"/><path d="M20 36c2 1.5 6 1.5 8 0"/></svg>',
   voyante: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 3v5M8 8l4 4M40 8l-4 4"/><path d="M4 26s8-11 20-11 20 11 20 11-8 11-20 11S4 26 4 26z"/><circle cx="24" cy="26" r="6"/><circle cx="24" cy="26" r="1.6" fill="currentColor" stroke="none"/></svg>',
   sorciere: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 5h10M21 5v11L10 35c-1.5 3 0 7 4 7h20c4 0 5.5-4 4-7L27 16V5"/><path d="M14 30h20"/><circle cx="21" cy="36" r="1.6" fill="currentColor" stroke="none"/><circle cx="28" cy="38" r="1.6" fill="currentColor" stroke="none"/><path d="M24 34v.01"/></svg>',
+  salvateur: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 4l15 6v10c0 10-6 17-15 22C15 37 9 30 9 20V10l15-6z"/><path d="M24 13l3 6 6 3-6 3-3 6-3-6-6-3 6-3 3-6z"/></svg>',
   chasseur: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="24" cy="24" r="13"/><circle cx="24" cy="24" r="4"/><path d="M24 2v7M24 39v7M2 24h7M39 24h7"/></svg>',
   cupidon: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 39S7 30 7 19c0-6 4.5-10 9.5-10 3 0 5 1.8 5.5 3.5C22.5 10.8 24.5 9 27.5 9 32.5 9 37 13 37 19c0 11-15 20-15 20z"/><path d="M5 43L41 7M41 7h-9M41 7v9"/></svg>',
   petite_fille: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 4C14 4 8 12 8 22c0 12 8 22 16 22s16-10 16-22C40 12 34 4 24 4z"/><circle cx="24" cy="25" r="7"/><path d="M20.5 24h.01M27.5 24h.01"/><path d="M21 29c1.8 1.4 4.2 1.4 6 0"/><path d="M8 22c5 2 8 2 11 1M40 22c-5 2-8 2-11 1"/></svg>',
@@ -136,15 +138,16 @@ const ROLE_SVG = {
   voleur: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17c8-5 14-5 20 0 6-5 12-5 20 0l-3 13c-4 6-10 9-17 9s-13-3-17-9l-3-13z"/><circle cx="15" cy="24" r="3"/><circle cx="33" cy="24" r="3"/><path d="M20 33c2.5 1.5 5.5 1.5 8 0"/></svg>',
 };
 
-const STEP_LABEL = { thief: 'Le Voleur', cupid: 'Cupidon', loups: 'Les Loups-Garous', voyante: 'La Voyante', sorciere: 'La Sorcière' };
+const STEP_LABEL = { thief: 'Le Voleur', cupid: 'Cupidon', salvateur: 'Le Salvateur', loups: 'Les Loups-Garous', voyante: 'La Voyante', sorciere: 'La Sorcière' };
 const STEP_WAIT = {
   thief: 'Le Voleur examine les cartes écartées…',
   cupid: 'Cupidon ajuste son arc dans le silence…',
+  salvateur: 'Le Salvateur veille discrètement sur le village…',
   loups: 'La meute chasse dans la forêt. Que le village garde le silence…',
   voyante: 'La Voyante lève le voile du destin…',
   sorciere: 'La Sorcière prépare ses deux fioles…',
 };
-const PHASE_LABEL = { lobby: 'Salon', mayor: 'Élection du maire', night: 'Nuit', day: 'Jour', vote: 'Vote', reveal: 'Révélation', hunter: 'Le Chasseur', waiting: 'Résolution en cours', game_over: 'Fin de partie' };
+const PHASE_LABEL = { lobby: 'Salon', mayor: 'Élection du maire', night: 'Nuit', day: 'Jour', vote: 'Vote', reveal: 'Révélation', hunter: 'Le Chasseur', succession: 'Succession du maire', waiting: 'Résolution en cours', game_over: 'Fin de partie' };
 const WINNER_LABEL = {
   village: 'Le village de Thiercelieux est sauvé !',
   loups: 'Les Loups-Garous l’emportent…',
@@ -181,6 +184,7 @@ const ui = {
   cupidPick: [],
   wolfTarget: null,
   seerTarget: null,
+  salvateurTarget: null,
   thiefPick: null,
   witchHeal: null,
   witchPoison: null,
@@ -477,6 +481,7 @@ function resetUiSelections() {
   ui.cupidPick = [];
   ui.wolfTarget = null;
   ui.seerTarget = null;
+  ui.salvateurTarget = null;
   ui.thiefPick = null;
   ui.witchHeal = null;
   ui.witchPoison = null;
@@ -1279,7 +1284,7 @@ function renderBanner() {
   if (pub.phase === 'night' && pub.night) {
     banner.append(h('p', { class: 'note' }, `Nuit ${pub.night.number} — ${STEP_LABEL[pub.night.step] || pub.night.step}`));
   }
-  if (pub.lastNightDeadIds && pub.lastNightDeadIds.length && ['day', 'vote', 'reveal', 'hunter'].includes(pub.phase)) {
+  if (pub.lastNightDeadIds && pub.lastNightDeadIds.length && ['day', 'vote', 'reveal', 'hunter', 'succession'].includes(pub.phase)) {
     const names = pub.lastNightDeadIds.map(playerName).join(', ');
     banner.append(h('p', { class: 'note note-wolf' },
       `Cette nuit : ${names} ${pub.lastNightDeadIds.length > 1 ? 'ont été découverts sans vie' : 'a été découvert sans vie'}.`));
@@ -1299,6 +1304,7 @@ function renderActionPanel() {
     case 'vote': return renderVotePanel();
     case 'reveal': return renderRevealPanel();
     case 'hunter': return renderHunterPanel();
+    case 'succession': return renderSuccessionPanel();
     case 'waiting': return renderWaitingPanel();
     case 'game_over': return renderGameOverPanel();
     default: return null;
@@ -1384,7 +1390,9 @@ function renderNightPanel() {
   if (step === 'thief') {
     const extras = view.extraCards || [];
     if (extras.length) {
+      const forcedWolf = extras.length === 2 && extras.every((role) => role.id === 'loup');
       card.append(h('p', {}, `Votre carte : `, h('strong', {}, view.role ? view.role.name : '—'), '. Cartes écartées :'));
+      if (forcedWolf) card.append(h('p', { class: 'note note-wolf' }, 'Les deux cartes écartées sont des Loups-Garous : vous devez échanger votre carte contre l’une d’elles.'));
       const row = h('div', { class: 'pick-grid' });
       extras.forEach((r, index) => {
         const btn = h('button', {
@@ -1396,7 +1404,7 @@ function renderNightPanel() {
         row.append(btn);
       });
       card.append(row, h('div', { class: 'btn-row' },
-        h('button', { class: 'btn', type: 'button', onclick: () => sendNightAction({ type: 'thief', keep: true, extraIndex: null }) }, 'Garder mon rôle de Voleur'),
+        forcedWolf ? null : h('button', { class: 'btn', type: 'button', onclick: () => sendNightAction({ type: 'thief', keep: true, extraIndex: null }) }, 'Garder mon rôle de Voleur'),
         h('button', {
           class: 'btn btn-primary', type: 'button', disabled: ui.thiefPick === null,
           onclick: () => sendNightAction({ type: 'thief', keep: false, extraIndex: ui.thiefPick }),
@@ -1423,6 +1431,26 @@ function renderNightPanel() {
         }, 'Lier ces deux amoureux')));
     } else {
       card.append(emptyState(STEP_WAIT.cupid));
+    }
+    return card;
+  }
+
+  if (step === 'salvateur') {
+    if (roleId === 'salvateur') {
+      const previousTargetId = view.salvateurPreviousTargetId || null;
+      const targets = pub.players.filter((player) => player.alive && player.id !== previousTargetId);
+      card.append(h('p', {}, 'Choisissez un joueur vivant à protéger cette nuit, y compris vous-même.'));
+      if (previousTargetId) {
+        card.append(h('p', { class: 'note' }, `${playerName(previousTargetId)} était votre cible la nuit précédente : ce joueur est exclu ce soir.`));
+      }
+      card.append(pickGrid(targets, ui.salvateurTarget, (id) => { ui.salvateurTarget = id; render(); }));
+      card.append(h('div', { class: 'btn-row' },
+        h('button', {
+          class: 'btn btn-primary', type: 'button', disabled: !ui.salvateurTarget,
+          onclick: () => sendNightAction({ type: 'salvateur', targetId: ui.salvateurTarget }),
+        }, 'Protéger cette personne')));
+    } else {
+      card.append(emptyState(STEP_WAIT.salvateur));
     }
     return card;
   }
@@ -1550,21 +1578,16 @@ function renderVotePanel() {
     card.append(emptyState('Les morts ne votent plus.'));
     return card;
   }
-  if (pub.villageTieCandidateIds.length) {
-    if (view.playerId === pub.mayorId) {
-      card.append(h('p', {}, 'Le vote est à égalité. En tant que maire, choisissez le joueur éliminé.'));
-      card.append(pickGrid(pub.villageTieCandidateIds.map(playerById).filter((player) => player && player.id !== view.playerId), null, (id) => {
-        runAction(playerActionKey('villageTie'), () => api('/api/actions/village-tie', { method: 'POST', body: { targetId: id, ...actorParams() } }));
-      }));
-    } else {
-      card.append(emptyState('Égalité : en attente du choix du maire…'));
-    }
-    return card;
-  }
+  const revote = pub.villageTieCandidateIds.length > 0;
+  if (revote) card.append(h('p', {}, 'Égalité : second vote uniquement entre les joueurs ex æquo. Une nouvelle égalité n’élimine personne.'));
+  const mayor = playerById(pub.mayorId);
+  if (mayor && mayor.alive) card.append(h('p', { class: 'note' }, `Le vote de ${mayor.name}, maire, compte double${revote ? ', sans départager une nouvelle égalité' : ' et départage les égalités s’il vote pour un ex æquo'}.`));
   if (view.voteTargetId) {
     card.append(h('p', { class: 'note' }, `Votre vote : `, h('strong', {}, playerName(view.voteTargetId)), '. Vous pouvez le changer tant que le dépouillement n’a pas eu lieu.'));
   }
-  const targets = livingOthers(view);
+  const targets = revote
+    ? pub.villageTieCandidateIds.map(playerById).filter((player) => player && player.alive && player.id !== view.playerId)
+    : livingOthers(view);
   const grid = h('div', { class: 'pick-grid' });
   for (const p of targets) {
     grid.append(h('button', {
@@ -1595,19 +1618,13 @@ function renderRevealPanel() {
   } else {
     card.append(h('p', {}, h('strong', {}, eliminated ? eliminated.name : 'Un joueur'), ' a été désigné par le village.'));
   }
-  if (result.tieBrokenByMayor) card.append(h('p', { class: 'note' }, 'Le maire a tranché entre les joueurs ex æquo.'));
+  if (result.tieBrokenByMayor) card.append(h('p', { class: 'note' }, 'Le vote du maire a départagé les ex æquo.'));
   if (eliminated && eliminated.revealedRole) {
     card.append(h('p', { class: 'note' }, `Son rôle est révélé : `, h('strong', {}, eliminated.revealedRole.name), '.'));
   }
   const additionalDeaths = (result.deadIds || []).filter((id) => id !== result.eliminatedId);
   if (additionalDeaths.length) {
     card.append(h('p', { class: 'note note-wolf' }, ` Autres éliminations : ${additionalDeaths.map(playerName).join(', ')}.`));
-  }
-  const entries = Object.entries(result.votes || {});
-  if (!result.global && entries.length) {
-    const ul = h('ul', { class: 'vote-list' });
-    for (const [voterId, targetId] of entries) ul.append(h('li', {}, `${playerName(voterId)} → ${playerName(targetId)}`));
-    card.append(h('h3', {}, 'Détail des votes'), ul);
   }
   return card;
 }
@@ -1627,7 +1644,7 @@ function renderHunterPanel() {
     card.append(emptyState('Un Chasseur doit accomplir sa vengeance…' + (names.length ? ` (${names.join(', ')})` : '')));
     return card;
   }
-  card.append(h('p', {}, 'En mourant, vous emmenez quelqu’un avec vous. Choisissez votre cible… ou pardonnez.'));
+  card.append(h('p', {}, 'En mourant, vous devez emmener quelqu’un avec vous. Choisissez un joueur vivant : votre tir est obligatoire.'));
   const grid = h('div', { class: 'pick-grid' });
   for (const p of livingOthers(view)) {
     grid.append(h('button', {
@@ -1635,11 +1652,22 @@ function renderHunterPanel() {
       onclick: () => runAction(playerActionKey('hunter'), () => api('/api/actions/hunter', { method: 'POST', body: { targetId: p.id, ...actorParams() } })),
     }, avatarOf(p), h('span', { class: 'pick-name' }, p.name)));
   }
-  card.append(grid, h('div', { class: 'btn-row' },
-    h('button', {
-      class: 'btn btn-ghost', type: 'button',
-      onclick: () => runAction(playerActionKey('hunter'), () => api('/api/actions/hunter', { method: 'POST', body: { targetId: null, ...actorParams() } })),
-    }, 'Passer mon tir')));
+  card.append(grid);
+  return card;
+}
+
+function renderSuccessionPanel() {
+  const pub = S.public;
+  const view = activeView();
+  const card = h('section', { class: 'card' }, h('h2', {}, 'Succession du maire'));
+  if (!view || !view.mayorSuccessionPending) {
+    card.append(emptyState(`${playerName(pub.pendingMayorSuccessorId)} doit désigner son successeur…`));
+    return card;
+  }
+  card.append(h('p', {}, 'Dans votre dernier souffle, choisissez le joueur qui reprendra le statut de maire. Le successeur doit être vivant.'));
+  card.append(pickGrid(livingOthers(view), null, (id) => {
+    runAction(playerActionKey('mayorSuccession'), () => api('/api/actions/mayor-succession', { method: 'POST', body: { targetId: id, ...actorParams() } }));
+  }));
   return card;
 }
 
@@ -1662,10 +1690,8 @@ function renderPlayersCard() {
   const living = pub.players.filter((p) => p.alive).length;
   const card = h('section', { class: 'card' }, h('h2', {}, `Village (${living} vivant(s) / ${pub.players.length})`));
   const voteCounts = {};
-  if (pub.phase === 'reveal' && pub.lastVoteResult) {
-    for (const targetId of Object.values(pub.lastVoteResult.votes || {})) {
-      voteCounts[targetId] = (voteCounts[targetId] || 0) + 1;
-    }
+  if (pub.lastVoteResult && ['reveal', 'succession'].includes(pub.phase)) {
+    Object.assign(voteCounts, pub.lastVoteResult.voteCounts);
   }
   const grid = h('div', { class: 'players-grid' });
   for (const p of pub.players) {
@@ -1721,13 +1747,14 @@ function advanceLabel(pub) {
   switch (pub.phase) {
     case 'mayor': return 'Forcer l’élection du maire';
     case 'night': {
-      const labels = { thief: 'Voleur : passer les actions manquantes', cupid: 'Cupidon : passer les actions manquantes', loups: 'Loups : passer les actions manquantes', voyante: 'Voyante : passer les actions manquantes', sorciere: 'Sorcière : clore les actions manquantes' };
+      const labels = { thief: 'Voleur : passer les actions manquantes', cupid: 'Cupidon : passer les actions manquantes', salvateur: 'Salvateur : passer les actions manquantes', loups: 'Loups : passer les actions manquantes', voyante: 'Voyante : passer les actions manquantes', sorciere: 'Sorcière : clore les actions manquantes' };
       return labels[pub.night ? pub.night.step : ''] || 'Avancer';
     }
     case 'day': return 'Ouvrir le vote';
-    case 'vote': return pub.villageTieCandidateIds.length ? 'En attente du choix du maire' : 'Forcer le dépouillement';
+    case 'vote': return pub.villageTieCandidateIds.length ? 'Second vote en cours' : 'Forcer le dépouillement';
+    case 'succession': return 'Passer la succession du maire';
     case 'reveal': return 'Lancer la nuit suivante';
-    case 'hunter': return 'Passer les chasseurs';
+    case 'hunter': return 'En attente du tir du Chasseur';
     default: return 'Avancer';
   }
 }
@@ -1830,13 +1857,13 @@ function renderMasterPanel() {
       for (const c of checks.filter((x) => !x.ok)) ul.append(h('li', { class: 'check-ko' }, `✗ ${c.label}`));
       card.append(h('p', { class: 'note' }, 'Pour lancer :'), ul);
     }
-  } else if (S.you.masterActionPending) {
+  } else if (S.you.masterActionPending && !['hunter', 'waiting'].includes(pub.phase)) {
     controls.append(h('button', {
       class: 'btn btn-primary', type: 'button', disabled: busy('masterAdvance'),
       onclick: () => runAction('masterAdvance', () => api('/api/master/advance', { method: 'POST' })),
-    }, 'Passer l’action en attente'));
+    }, advanceLabel(pub)));
     card.append(controls);
-  } else if (['mayor', 'night', 'day', 'vote', 'reveal', 'hunter'].includes(pub.phase)) {
+  } else if (['mayor', 'night', 'day', 'vote', 'reveal', 'hunter', 'succession'].includes(pub.phase)) {
     if (pub.phase === 'mayor') {
       controls.append(twoStepButton(advanceLabel(pub), () => runAction('masterAdvance', () => api('/api/master/advance', { method: 'POST' })), {
         key: 'master.mayorAdvance', class: 'btn-primary', disabled: busy('masterAdvance'),
@@ -1850,7 +1877,7 @@ function renderMasterPanel() {
       }));
     } else {
       controls.append(h('button', {
-        class: 'btn btn-primary', type: 'button', disabled: busy('masterAdvance'),
+        class: 'btn btn-primary', type: 'button', disabled: busy('masterAdvance') || pub.phase === 'hunter',
         onclick: () => runAction('masterAdvance', () => api('/api/master/advance', { method: 'POST' })),
       }, advanceLabel(pub)));
     }
@@ -1858,8 +1885,8 @@ function renderMasterPanel() {
   }
 
   if (pub.phase === 'vote' && pub.villageTieCandidateIds.length) {
-    card.append(h('p', { class: 'note' }, 'Si le maire ne répond pas, vous pouvez clore le vote sans élimination.'));
-    card.append(twoStepButton('Clore sans élimination', () => runAction('masterTieSkip', () => api('/api/master/village-tie-skip', { method: 'POST' })), {
+    card.append(h('p', { class: 'note' }, 'Si le second vote est bloqué, vous pouvez le clore sans élimination.'));
+    card.append(twoStepButton('Clore le second vote sans élimination', () => runAction('masterTieSkip', () => api('/api/master/village-tie-skip', { method: 'POST' })), {
       key: 'master.villageTieSkip', class: 'btn-danger', disabled: busy('masterTieSkip'),
       confirmLabel: 'Confirmer : aucune élimination',
     }));

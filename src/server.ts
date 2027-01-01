@@ -386,10 +386,10 @@ export class GameServer {
       await this.mutate(() => this.engine.submitMayorVote(playerId, req.body.targetId));
       res.status(204).end();
     }));
-    this.app.post('/api/actions/village-tie', requireClient, route(async (req, res) => {
+    this.app.post('/api/actions/mayor-succession', requireClient, route(async (req, res) => {
       const playerId = actorFor(req);
-      if (typeof req.body?.targetId !== 'string') throw new GameError('Choix de départage invalide.');
-      await this.mutate(() => this.engine.submitVillageTieBreak(playerId, req.body.targetId));
+      if (typeof req.body?.targetId !== 'string') throw new GameError('Successeur invalide.');
+      await this.mutate(() => this.engine.submitMayorSuccessor(playerId, req.body.targetId));
       res.status(204).end();
     }));
     this.app.post('/api/actions/vote', requireClient, route(async (req, res) => {
@@ -400,8 +400,8 @@ export class GameServer {
     }));
     this.app.post('/api/actions/hunter', requireClient, route(async (req, res) => {
       const playerId = actorFor(req);
-      if (req.body?.targetId !== null && typeof req.body?.targetId !== 'string') throw new GameError('Cible invalide.');
-      await this.mutate(() => this.engine.submitHunterTarget(playerId, req.body.targetId ?? null));
+      if (typeof req.body?.targetId !== 'string') throw new GameError('Cible invalide.');
+      await this.mutate(() => this.engine.submitHunterTarget(playerId, req.body.targetId));
       res.status(204).end();
     }));
 

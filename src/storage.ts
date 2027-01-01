@@ -20,10 +20,13 @@ export const DEFAULT_CONFIG: AppConfig = {
 
 function migrateState(state: GameState): GameState {
   state.roleCounts ??= { ...DEFAULT_ROLE_COUNTS };
+  state.roleCounts.salvateur ??= 0;
   if (state.phase === 'lobby') {
     state.roleCounts = normalizeRoleCounts(state.roleCounts);
   }
   state.mayorId ??= null;
+  state.pendingMayorSuccessorId ??= null;
+  state.successionReturn ??= 'night';
   state.mayorRound ??= 1;
   state.mayorCandidateIds ??= [];
   state.mayorResults ??= [];
@@ -47,6 +50,8 @@ function migrateState(state: GameState): GameState {
     const potions = player.potions as Partial<GameState['players'][number]['potions']> | undefined;
     player.potions = { heal: potions?.heal ?? true, poison: potions?.poison ?? true };
     player.hasShot ??= false;
+    player.salvateurLastTargetId ??= null;
+    player.salvateurLastNight ??= 0;
     player.spyObservations ??= [];
     player.privateNotes ??= [];
     player.createdAt ??= new Date().toISOString();
@@ -69,6 +74,10 @@ function migrateState(state: GameState): GameState {
   state.lastNightDeadIds ??= [];
   state.villageTieCandidateIds ??= [];
   if (state.lastVoteResult) {
+    state.lastVoteResult.voteCounts ??= Object.values(state.lastVoteResult.votes ?? {}).reduce<Record<string, number>>((counts, targetId) => {
+      counts[targetId] = (counts[targetId] ?? 0) + 1;
+      return counts;
+    }, {});
     state.lastVoteResult.tieBrokenByMayor ??= false;
     state.lastVoteResult.global ??= false;
   }

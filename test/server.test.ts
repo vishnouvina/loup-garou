@@ -195,7 +195,7 @@ test('la création d’un profil avec photo reste atomique face au lancement de 
   const master = await join(base, server.state.roomCode, 'Maître');
   await api(base, '/api/master/claim', { method: 'POST', token: master.token });
   await api(base, '/api/lobby/expected-players', { method: 'PUT', token: master.token, body: { count: 6 } });
-  const counts: Record<RoleId, number> = { chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 };
+  const counts: Record<RoleId, number> = { chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0, salvateur: 0 };
   for (const [roleId, count] of Object.entries(counts)) {
     await api(base, `/api/lobby/roles/${roleId}`, { method: 'PUT', token: master.token, body: { count } });
   }
@@ -273,7 +273,7 @@ test('le mode passe-téléphone permet une partie sans profil réclamé sans dé
     assert.equal(result.status, 201);
   }
   await api(base, '/api/lobby/expected-players', { method: 'PUT', token: master.token, body: { count: 6 } });
-  const zeroCounts: Record<RoleId, number> = { chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 };
+  const zeroCounts: Record<RoleId, number> = { chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0, salvateur: 0 };
   for (const [roleId, count] of Object.entries(zeroCounts)) {
     await api(base, `/api/lobby/roles/${roleId}`, { method: 'PUT', token: master.token, body: { count } });
   }
@@ -383,4 +383,46 @@ test('la partie et la configuration survivent à un redémarrage du serveur', as
   assert.equal(restarted.state.clients.some((candidate) => candidate.id === client.clientId), true);
   assert.ok(restarted.state.clients.every((client) => !client.connected));
   assert.equal(restarted.storage.loadConfig().apiKey, 'temporary-test-key');
+});
+
+test('les routes exposent la succession du maire et refusent un tir nul', async (t) => {
+  const { dataDir, server, base } = await harness();
+  t.after(async () => { await server.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  const master = await join(base, server.state.roomCode, 'Maître actions');
+  await api(base, '/api/master/claim', { method: 'POST', token: master.token });
+  const first = await api(base, '/api/players', {
+    method: 'POST', token: master.token, body: { name: 'Ancien maire', pin: '1234', photo: null },
+  });
+  const second = await api(base, '/api/players', {
+    method: 'POST', token: master.token, body: { name: 'Successeur', pin: '1234', photo: null },
+  });
+  assert.equal(first.status, 201);
+  assert.equal(second.status, 201);
+  const firstId = (first.data as { playerId: string }).playerId;
+  const secondId = (second.data as { playerId: string }).playerId;
+  await api(base, '/api/lobby/settings', {
+    method: 'PUT', token: master.token, body: { sharedScreenMode: true },
+  });
+  const previous = server.state.players.find((player) => player.id === firstId);
+  assert.ok(previous);
+  previous.alive = false;
+  server.state.phase = 'succession';
+  server.state.pendingMayorSuccessorId = firstId;
+  server.state.successionReturn = 'night';
+
+  const succession = await api(base, '/api/actions/mayor-succession', {
+    method: 'POST', token: master.token, body: { playerId: firstId, targetId: secondId },
+  });
+  assert.equal(succession.status, 204, succession.text);
+  assert.equal(server.state.mayorId, secondId);
+  assert.equal(server.state.pendingMayorSuccessorId, null);
+  assert.equal(server.state.phase, 'day');
+
+  server.state.phase = 'hunter';
+  server.state.pendingHunters = [secondId];
+  const invalid = await api(base, '/api/actions/hunter', {
+    method: 'POST', token: master.token, body: { playerId: secondId, targetId: null },
+  });
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(server.state.pendingHunters, [secondId]);
 });
