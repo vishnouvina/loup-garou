@@ -192,6 +192,7 @@ const ui = {
   globalVoteChoiceMade: false,
 };
 
+const confirmationTimers = new Map();
 const audioState = { unlocked: false, played: new Set(), chain: Promise.resolve(), context: null, currentStop: null };
 
 /**
@@ -405,8 +406,28 @@ function purgeRoomTokens() {
   for (const key of keys) localStorage.removeItem(key);
 }
 
+function clearConfirmationTimer(key) {
+  const timer = confirmationTimers.get(key);
+  if (timer !== undefined) clearTimeout(timer);
+  confirmationTimers.delete(key);
+}
+
+function disarmConfirmation(key) {
+  clearConfirmationTimer(key);
+  delete ui.confirm[key];
+}
+
+function resetConfirmations() {
+  for (const timer of confirmationTimers.values()) clearTimeout(timer);
+  confirmationTimers.clear();
+  ui.confirm = {};
+}
+
 function resetSession() {
   sessionGeneration += 1;
+  stopAudio();
+  audioState.unlocked = false;
+  audioState.played.clear();
   purgeRoomTokens();
   if (activeModalClose) activeModalClose();
   token = null;
@@ -426,7 +447,7 @@ function resetSession() {
   narrativeScroll = 0;
   narrativeAtBottom = true;
   ui.busy.clear();
-  ui.confirm = {};
+  resetConfirmations();
   ui.claimFor = null;
   actionQueues.clear();
   stepperPending.clear();
@@ -456,7 +477,7 @@ function stepKey(pub) {
 
 function resetUiSelections() {
   ui.claimFor = null;
-  ui.confirm = {};
+  resetConfirmations();
   ui.cupidPick = [];
   ui.wolfTarget = null;
   ui.seerTarget = null;
@@ -694,14 +715,18 @@ function twoStepButton(label, onConfirm, opts = {}) {
     dataset: { focusKey: opts.focusKey || key },
     onclick: async () => {
       if (!armed) {
+        clearConfirmationTimer(key);
         ui.confirm[key] = true;
         render();
-        setTimeout(() => {
-          if (ui.confirm[key]) { ui.confirm[key] = false; render(); }
+        const timer = setTimeout(() => {
+          if (confirmationTimers.get(key) !== timer) return;
+          disarmConfirmation(key);
+          render();
         }, 4000);
+        confirmationTimers.set(key, timer);
         return;
       }
-      ui.confirm[key] = false;
+      disarmConfirmation(key);
       await onConfirm();
     },
   }, armed ? (opts.confirmLabel || 'Confirmer ?') : label);
@@ -1787,7 +1812,7 @@ function renderGlobalVotePanel(pub) {
   const choose = (value) => {
     ui.globalVoteTarget = value;
     ui.globalVoteChoiceMade = true;
-    ui.confirm.masterGlobalVote = false;
+    disarmConfirmation('masterGlobalVote');
     render();
   };
   const wrap = h('div', {},
