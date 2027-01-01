@@ -10,6 +10,8 @@ export const ROLE_IDS = [
   'salvateur',
 ] as const;
 
+export const CURRENT_RULES_VERSION = 1;
+
 export type RoleId = (typeof ROLE_IDS)[number];
 export type Team = 'village' | 'loups';
 export type Phase = 'lobby' | 'mayor' | 'night' | 'day' | 'vote' | 'reveal' | 'hunter' | 'succession' | 'game_over';
@@ -137,6 +139,7 @@ export interface GameSettings {
 
 export interface GameState {
   version: 1;
+  rulesVersion: number;
   revision: number;
   roomCode: string;
   phase: Phase;

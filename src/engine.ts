@@ -13,7 +13,7 @@ import type {
   RoleId,
   Winner,
 } from './types.js';
-import { ROLE_IDS } from './types.js';
+import { CURRENT_RULES_VERSION, ROLE_IDS } from './types.js';
 
 export class GameError extends Error {
   constructor(message: string, public readonly statusCode = 400) {
@@ -85,6 +85,7 @@ export function createInitialState(roomCode = createRoomCode()): GameState {
   const now = new Date().toISOString();
   return {
     version: 1,
+    rulesVersion: CURRENT_RULES_VERSION,
     revision: 0,
     roomCode,
     phase: 'lobby',
@@ -334,6 +335,7 @@ export class GameEngine {
     });
 
     this.state.phase = 'mayor';
+    this.state.rulesVersion = CURRENT_RULES_VERSION;
     this.state.day = 1;
     this.state.winner = null;
     this.state.votes = {};
@@ -358,6 +360,7 @@ export class GameEngine {
 
   restart(): void {
     this.state.phase = 'lobby';
+    this.state.rulesVersion = CURRENT_RULES_VERSION;
     this.state.day = 0;
     this.state.expectedPlayers = Math.min(18, Math.max(6, this.state.players.length || 13));
     this.state.roleCounts = fitRoleCountsToPlayerCount(this.state.roleCounts, this.state.expectedPlayers);
