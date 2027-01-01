@@ -410,7 +410,7 @@ function clearConfirmationTimer(key) {
 
 function disarmConfirmation(key) {
   clearConfirmationTimer(key);
-  ui.confirm[key] = false;
+  delete ui.confirm[key];
 }
 
 function resetConfirmations() {
@@ -422,6 +422,8 @@ function resetConfirmations() {
 function resetSession() {
   sessionGeneration += 1;
   stopAudio();
+  audioState.unlocked = false;
+  audioState.played.clear();
   purgeRoomTokens();
   if (activeModalClose) activeModalClose();
   token = null;
@@ -713,8 +715,8 @@ function twoStepButton(label, onConfirm, opts = {}) {
         render();
         const timer = setTimeout(() => {
           if (confirmationTimers.get(key) !== timer) return;
-          confirmationTimers.delete(key);
-          if (ui.confirm[key]) { ui.confirm[key] = false; render(); }
+          disarmConfirmation(key);
+          render();
         }, 4000);
         confirmationTimers.set(key, timer);
         return;

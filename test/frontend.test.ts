@@ -38,7 +38,8 @@ interface FrontendHarness {
   confirmation(key: string): unknown;
   fireTimer(index: number): boolean;
   playAudioElement(url: string): Promise<boolean>;
-  audioSnapshot(): { pauseCalls: number; cancelCalls: number; currentStop: boolean };
+  seedAudioState(): void;
+  audioSnapshot(): { pauseCalls: number; cancelCalls: number; currentStop: boolean; unlocked: boolean; played: number };
   setStorage(key: string, value: string): void;
   storageKeys(): string[];
   resetSession(): void;
@@ -140,11 +141,17 @@ globalThis.__frontend = {
     return true;
   },
   playAudioElement,
+  seedAudioState() {
+    audioState.unlocked = true;
+    audioState.played.add('old-narration');
+  },
   audioSnapshot() {
     return {
       pauseCalls: audioStats.pauseCalls,
       cancelCalls: audioStats.cancelCalls,
       currentStop: Boolean(audioState.currentStop),
+      unlocked: audioState.unlocked,
+      played: audioState.played.size,
     };
   },
   setStorage(key, value) { localStorage.setItem(key, value); },
@@ -593,13 +600,14 @@ test('un ancien minuteur ne désarme pas une confirmation plus récente', async 
   const armed = harness.twoStepButton('Supprimer', onConfirm, { key: 'delete-profile' });
   await harness.click(armed);
   assert.equal(confirmations, 1);
+  assert.equal(harness.confirmation('delete-profile'), undefined);
   const rearmed = harness.twoStepButton('Supprimer', onConfirm, { key: 'delete-profile' });
   await harness.click(rearmed);
   assert.equal(harness.confirmation('delete-profile'), true);
-  harness.fireTimer(0);
+  assert.equal(harness.fireTimer(0), false);
   assert.equal(harness.confirmation('delete-profile'), true);
   harness.fireTimer(1);
-  assert.equal(harness.confirmation('delete-profile'), false);
+  assert.equal(harness.confirmation('delete-profile'), undefined);
 });
 
 test('un minuteur d’une ancienne session ne désarme pas la nouvelle', async () => {
@@ -614,17 +622,22 @@ test('un minuteur d’une ancienne session ne désarme pas la nouvelle', async (
   assert.equal(harness.confirmation('delete-profile'), true);
 });
 
-test('le reset de session interrompt l’audio et la voix en cours', async () => {
+test('le reset de session interrompt l’audio et efface son état', async () => {
   const harness = createHarness(false, true);
+  harness.seedAudioState();
   const playback = harness.playAudioElement('blob:old-session');
   const before = harness.audioSnapshot();
   assert.equal(before.pauseCalls, 0);
   assert.equal(before.cancelCalls, 0);
   assert.equal(before.currentStop, true);
+  assert.equal(before.unlocked, true);
+  assert.equal(before.played, 1);
   harness.resetSession();
   const after = harness.audioSnapshot();
   assert.equal(after.pauseCalls, 1);
   assert.equal(after.cancelCalls, 1);
   assert.equal(after.currentStop, false);
+  assert.equal(after.unlocked, false);
+  assert.equal(after.played, 0);
   assert.equal(await playback, false);
 });
