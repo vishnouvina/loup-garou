@@ -1556,7 +1556,7 @@ function renderVotePanel() {
   const revote = pub.villageTieCandidateIds.length > 0;
   if (revote) card.append(h('p', {}, 'Égalité : second vote uniquement entre les joueurs ex æquo. Une nouvelle égalité n’élimine personne.'));
   const mayor = playerById(pub.mayorId);
-  if (mayor && mayor.alive) card.append(h('p', { class: 'note' }, `Le vote de ${mayor.name}, maire, compte double${revote ? ', sans départager une nouvelle égalité' : ' et départage les égalités'}.`));
+  if (mayor && mayor.alive) card.append(h('p', { class: 'note' }, `Le vote de ${mayor.name}, maire, compte double${revote ? ', sans départager une nouvelle égalité' : ' et départage les égalités s’il vote pour un ex æquo'}.`));
   if (view.voteTargetId) {
     card.append(h('p', { class: 'note' }, `Votre vote : `, h('strong', {}, playerName(view.voteTargetId)), '. Vous pouvez le changer tant que le dépouillement n’a pas eu lieu.'));
   }
@@ -1600,12 +1600,6 @@ function renderRevealPanel() {
   const additionalDeaths = (result.deadIds || []).filter((id) => id !== result.eliminatedId);
   if (additionalDeaths.length) {
     card.append(h('p', { class: 'note note-wolf' }, ` Autres éliminations : ${additionalDeaths.map(playerName).join(', ')}.`));
-  }
-  const entries = Object.entries(result.votes || {});
-  if (!result.global && entries.length) {
-    const ul = h('ul', { class: 'vote-list' });
-    for (const [voterId, targetId] of entries) ul.append(h('li', {}, `${playerName(voterId)} → ${playerName(targetId)}`));
-    card.append(h('h3', {}, 'Détail des votes'), ul);
   }
   return card;
 }
@@ -1672,13 +1666,7 @@ function renderPlayersCard() {
   const card = h('section', { class: 'card' }, h('h2', {}, `Village (${living} vivant(s) / ${pub.players.length})`));
   const voteCounts = {};
   if (pub.lastVoteResult && ['reveal', 'succession'].includes(pub.phase)) {
-    if (pub.lastVoteResult.voteCounts) {
-      Object.assign(voteCounts, pub.lastVoteResult.voteCounts);
-    } else {
-      for (const targetId of Object.values(pub.lastVoteResult.votes || {})) {
-        voteCounts[targetId] = (voteCounts[targetId] || 0) + 1;
-      }
-    }
+    Object.assign(voteCounts, pub.lastVoteResult.voteCounts);
   }
   const grid = h('div', { class: 'players-grid' });
   for (const p of pub.players) {

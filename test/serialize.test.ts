@@ -108,3 +108,35 @@ test('la nuit, la meute et les bulletins restent cachés pendant l’élection d
   privateState = serializeForClient(state, client, engine);
   assert.deepEqual(new Set(privateState.you.wolfAllyIds), new Set(wolves.map((player) => player.id)));
 });
+
+test('les bulletins nominatifs restent privés après le dépouillement', async () => {
+  const state = createInitialState('TEST');
+  const engine = new GameEngine(state);
+  const first = await engine.addPlayer('Alice', null, '1234');
+  const second = await engine.addPlayer('Bob', null, '1234');
+  const client = engine.addClient('Écran Alice');
+  await engine.claimPlayer(client.id, first.id, '1234');
+  state.phase = 'reveal';
+  state.votes = { [first.id]: second.id };
+  state.lastVoteResult = {
+    day: 1,
+    votes: { ...state.votes },
+    voteCounts: { [second.id]: 1 },
+    eliminatedId: second.id,
+    deadIds: [second.id],
+    tie: false,
+    tieBrokenByMayor: false,
+    global: false,
+  };
+
+  const publicState = serializePublic(state);
+  assert.deepEqual(publicState.votes, {});
+  assert.deepEqual(publicState.lastVoteResult?.votes, {});
+  assert.deepEqual(publicState.lastVoteResult?.voteCounts, { [second.id]: 1 });
+  assert.deepEqual(publicState.lastVoteResult?.deadIds, [second.id]);
+  const privateState = serializeForClient(state, client, engine);
+  assert.equal(privateState.you.voteTargetId, second.id);
+  assert.deepEqual(privateState.public.lastVoteResult?.votes, {});
+  assert.deepEqual(state.votes, { [first.id]: second.id });
+  assert.deepEqual(state.lastVoteResult?.votes, { [first.id]: second.id });
+});

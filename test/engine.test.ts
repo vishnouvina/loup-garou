@@ -179,7 +179,7 @@ test('le vote du maire compte double dans les comptes du village', async () => {
   assert.equal(state.lastVoteResult?.tieBrokenByMayor, false);
 });
 
-test('le bulletin du maire départage une égalité au lieu d’un choix libre', async () => {
+test('le bulletin du maire départage une égalité lorsqu’il vise un ex æquo', async () => {
   const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 5, sorciere: 0, voleur: 0, voyante: 0 });
   startGameAndElectMayor(state, engine, true);
   state.night = null;
@@ -198,6 +198,24 @@ test('le bulletin du maire départage une égalité au lieu d’un choix libre',
   assert.equal(state.lastVoteResult?.tie, true);
   assert.equal(state.lastVoteResult?.tieBrokenByMayor, true);
   assert.deepEqual(state.villageTieCandidateIds, []);
+});
+
+test('le bulletin du maire hors des ex æquo ouvre un second vote', async () => {
+  const { state, engine } = await setup({ chasseur: 0, cupidon: 0, loup: 1, petite_fille: 0, villageois: 6, sorciere: 0, voleur: 0, voyante: 0 }, 7);
+  startGameAndElectMayor(state, engine, true);
+  state.night = null;
+  state.phase = 'vote';
+  state.day = 2;
+  const [mayor, first, second, third, fourth, fifth, sixth] = state.players;
+  assert.ok(mayor && first && second && third && fourth && fifth && sixth);
+  const ballots = [third.id, second.id, first.id, first.id, first.id, second.id, second.id];
+  state.players.forEach((player, index) => engine.submitVote(player.id, ballots[index]!));
+
+  assert.equal(state.phase, 'vote');
+  assert.deepEqual(new Set(state.villageTieCandidateIds), new Set([first.id, second.id]));
+  assert.deepEqual(state.votes, {});
+  assert.ok(state.players.every((player) => player.alive));
+  assert.throws(() => engine.submitVote(mayor.id, third.id), /Choisissez un joueur ex æquo/);
 });
 
 test('un second vote peut départager les joueurs ex æquo', async () => {

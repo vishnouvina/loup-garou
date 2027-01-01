@@ -846,7 +846,7 @@ export class GameEngine {
     } else if (leaders.length > 1 && !tieRevote) {
       const mayor = this.state.mayorId ? this.requirePlayer(this.state.mayorId) : null;
       const mayorTargetId = mayor?.alive ? votes[mayor.id] : undefined;
-      if (mayorTargetId) {
+      if (mayorTargetId && leaders.includes(mayorTargetId)) {
         eliminatedId = mayorTargetId;
         tieBrokenByMayor = true;
       } else if (!force) {
